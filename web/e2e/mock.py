@@ -136,6 +136,7 @@ S["Grades"]["Grades"][1]["AddDate"] = f"{ahead(-1)} 10:00:00"
 MSG_READ = {"11": False}
 HW = {"read": {2}, "done": set()}
 SENT = {}
+SCHEDULED = {"seq": 0, "items": {}}
 GROUPS = {
     "tutors": {"Label": "Wychowawcy", "Receivers": [{"Id": 1, "Label": "Anna Nowak"}]},
     "teachers": {"Label": "Nauczyciele", "ReceiversSubGroup": [
@@ -381,6 +382,16 @@ class H(SimpleHTTPRequestHandler):
             ACCESS["emails"].insert(0, {"email": body["email"].strip().lower(), "added": 1762675200, "active": False,
                                         "failed": {"reason": "bad_credentials", "said": "To dane SYNERGIA, nie Konta LIBRUS!", "at": 1762678800}})
             return self.send(200, ACCESS)
+        if p.startswith("/api/scheduled/") and STATE["logged"]:
+            login = p.split("/", 4)[3]
+            SCHEDULED["seq"] += 1
+            sid = SCHEDULED["seq"]
+            SCHEDULED["items"].setdefault(login, []).append({
+                "id": sid, "sendAt": body["sendAt"], "subject": body["subject"], "body": body["body"],
+                "receivers": body.get("receivers", []), "receiverNames": body.get("receiverNames", []),
+                "replyId": body.get("replyId"), "viaWeb": bool(body.get("viaWeb")), "error": "",
+            })
+            return self.send(201, {"id": sid})
         rest = p.split("/", 4)[4] if p.startswith("/api/s/") else ""
         if not STATE["logged"] or self.headers.get("content-type") != "application/json":
             return self.send(401, {"error": "unauthorized"})
@@ -407,6 +418,15 @@ class H(SimpleHTTPRequestHandler):
             if quiet is not None:
                 FEEDS["devices"][0]["quiet"] = quiet
             self.send_response(204); self.end_headers(); return
+        if p.startswith("/api/scheduled/") and STATE["logged"]:
+            parts = p.split("/")
+            login, sid = parts[3], int(parts[4])
+            body = json.loads(raw or "{}")
+            for m in SCHEDULED["items"].get(login, []):
+                if m["id"] == sid:
+                    m["sendAt"] = body["sendAt"]; m["error"] = ""
+                    self.send_response(204); self.end_headers(); return
+            return self.send(404, {"error": "not_found"})
         self.send(401, {"error": "unauthorized"})
     def do_DELETE(self):
         p = urlsplit(self.path).path
@@ -417,6 +437,12 @@ class H(SimpleHTTPRequestHandler):
             self.send_response(204); self.end_headers(); return
         if p == "/api/me" and STATE["logged"]:
             STATE["logged"] = False; self.send_response(204); self.end_headers(); return
+        if p.startswith("/api/scheduled/") and STATE["logged"]:
+            parts = p.split("/")
+            login, sid = parts[3], int(parts[4])
+            items = SCHEDULED["items"].get(login, [])
+            SCHEDULED["items"][login] = [m for m in items if m["id"] != sid]
+            self.send_response(204); self.end_headers(); return
         if not STATE["logged"] or not p.startswith("/api/admin/emails/"):
             return self.send(401, {"error": "unauthorized"})
         ACCESS["emails"] = [e for e in ACCESS["emails"] if e["email"] != unquote(p.rsplit("/", 1)[1])]
@@ -461,6 +487,10 @@ class H(SimpleHTTPRequestHandler):
             return self.send(200, ACCESS)
         if u.path == "/api/push":
             return self.send(200, FEEDS)
+        if u.path.startswith("/api/scheduled/"):
+            login = u.path.split("/", 4)[3]
+            items = sorted(SCHEDULED["items"].get(login, []), key=lambda m: (m["sendAt"], m["id"]))
+            return self.send(200, {"messages": items})
         if u.path == "/api/activity/1001u":
             now = int(dt.datetime.now().timestamp())
             return self.send(200, {"entries": [

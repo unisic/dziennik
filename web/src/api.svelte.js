@@ -91,6 +91,9 @@ const MESSAGES = {
   one_group: t('Na tym koncie jedna wiadomość trafia do osób z jednej grupy. Zostaw odbiorców z jednej grupy.'),
   subject_long: t('Temat może mieć najwyżej 150 znaków.'),
   body_long: t('Treść może mieć najwyżej 20 000 znaków.'),
+  bad_send_at: t('Wybierz datę i godzinę w przyszłości.'),
+  schedule_full: t('Osiągnięto limit zaplanowanych wiadomości. Anuluj część z nich, żeby dodać nowe.'),
+  rejected: t('Librus odrzucił wiadomość.'),
 };
 
 export function message(e) {
@@ -133,6 +136,13 @@ export const post = (path, data) =>
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: data === undefined ? undefined : JSON.stringify(data),
+  });
+
+export const put = (path, data) =>
+  api(path, {
+    method: 'PUT',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(data),
   });
 
 /** What the Librus API serves only to accounts with Mobilne Dodatki, per its own app (navigator-pages.js). */

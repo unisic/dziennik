@@ -5,6 +5,7 @@ mod librus;
 // then write the sign-in and data routes (see AGENTS.md).
 // mod vulcan;
 mod push;
+mod schedule;
 mod store;
 mod watch;
 mod web;
@@ -17,7 +18,7 @@ use axum::body::Body;
 use axum::extract::{DefaultBodyLimit, Path, RawQuery, Request, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{delete, get, post};
+use axum::routing::{delete, get, post, put};
 use axum::middleware::Next;
 use axum::{Json, Router};
 use regex::Regex;
@@ -27,7 +28,7 @@ use tower_http::services::ServeDir;
 use tower_http::set_header::SetResponseHeaderLayer;
 
 use push::{Sent, Subscription, Vapid};
-use store::{SESSION_TTL_SECS, Store, Tokens};
+use store::{SESSION_TTL_SECS, ScheduledPayload, Store, Tokens};
 
 const LOGIN_WINDOW: Duration = Duration::from_secs(15 * 60);
 const LOGIN_MAX_ATTEMPTS: usize = 5;
@@ -297,12 +298,13 @@ async fn sign_in(app: &App, typed: &str, email: &str, password: &str, said: &mut
     }
     let accounts = librus::accounts(&app.http, &tok.access_token).await?;
     let t = Tokens { access: tok.access_token, refresh: tok.refresh_token.unwrap_or_default(), accounts };
-    // The server keeps a copy it can open on its own only for notifications; otherwise the copy is the session's.
-    let notify = !app.store.devices(email).map_err(db_err)?.is_empty();
-    if notify {
+    // The server keeps a copy it can open on its own only for notifications or pending scheduled messages; otherwise
+    // the copy is the session's.
+    let shared = !app.store.devices(email).map_err(db_err)?.is_empty() || app.store.has_pending_scheduled(email).map_err(db_err)?;
+    if shared {
         app.store.put_tokens(email, &t).map_err(db_err)?;
     }
-    let sid = app.store.new_session(email, (!notify).then_some(&t)).map_err(db_err)?;
+    let sid = app.store.new_session(email, (!shared).then_some(&t)).map_err(db_err)?;
     app.attempts.lock().unwrap_or_else(|p| p.into_inner()).remove(email);
     // Fresh tokens: feeds that stopped on an expired Librus session can go on.
     app.wake.notify_one();
@@ -429,14 +431,204 @@ async fn device_off(State(app): Shared, headers: HeaderMap, Json(b): Json<Device
 async fn remove_device(State(app): Shared, headers: HeaderMap, Json(b): Json<DeviceBody>) -> Result<StatusCode, ApiError> {
     let email = app.user(&headers)?;
     // The last device: the feeds stop while the server's copy of the tokens is still there, then the copy moves back
-    // into this session before the device goes, so that `purge` never leaves the session without one.
+    // into this session before the device goes — unless pending scheduled messages still need it.
     if app.store.devices(&email).map_err(db_err)?.iter().all(|d| d.endpoint == b.endpoint) {
         watch::stop(&app, &email).await;
-        if let Some(s) = sid(&headers) {
+        if !app.store.has_pending_scheduled(&email).map_err(db_err)?
+            && let Some(s) = sid(&headers)
+        {
             app.store.unshare_tokens(&email, s).map_err(db_err)?;
         }
     }
     app.store.remove_device(&b.endpoint, Some(&email)).map_err(db_err)?;
+    app.store.purge().map_err(db_err)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+const MAX_SCHEDULE_AHEAD_SECS: i64 = 365 * 24 * 3600;
+const MIN_SCHEDULE_AHEAD_SECS: i64 = 30;
+const MAX_SCHEDULED_RECEIVERS: usize = 100;
+const MAX_SUBJECT_CHARS: usize = 150;
+const MAX_BODY_CHARS: usize = 20_000;
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ScheduleBody {
+    send_at: i64,
+    subject: String,
+    body: String,
+    #[serde(default)]
+    receivers: Vec<String>,
+    #[serde(default)]
+    receiver_names: Vec<String>,
+    #[serde(default)]
+    reply_id: Option<String>,
+    #[serde(default)]
+    via_web: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RescheduleBody {
+    send_at: i64,
+}
+
+fn valid_send_at(send_at: i64) -> Result<(), ApiError> {
+    let now = breaks::unix_now();
+    if send_at < now + MIN_SCHEDULE_AHEAD_SECS || send_at > now + MAX_SCHEDULE_AHEAD_SECS {
+        return Err(ApiError(StatusCode::BAD_REQUEST, "bad_send_at"));
+    }
+    Ok(())
+}
+
+fn check_student(app: &App, email: &str, headers: &HeaderMap, login: &str) -> Result<(), ApiError> {
+    let t = app.store.tokens(email, sid(headers)).ok_or(RELOGIN)?;
+    account_token(&t, login)?;
+    Ok(())
+}
+
+async fn list_scheduled(State(app): Shared, headers: HeaderMap, Path(login): Path<String>) -> Result<Json<Value>, ApiError> {
+    let email = app.user(&headers)?;
+    check_student(&app, &email, &headers, &login)?;
+    let messages: Vec<Value> = app
+        .store
+        .scheduled(&email, &login)
+        .map_err(db_err)?
+        .into_iter()
+        .map(|m| {
+            json!({
+                "id": m.id,
+                "sendAt": m.send_at,
+                "subject": m.payload.subject,
+                "body": m.payload.body,
+                "receivers": m.payload.receivers,
+                "receiverNames": m.payload.receiver_names,
+                "replyId": m.payload.reply_id,
+                "viaWeb": m.payload.via_web,
+                "error": m.error,
+            })
+        })
+        .collect();
+    Ok(Json(json!({ "messages": messages })))
+}
+
+async fn create_scheduled(
+    State(app): Shared,
+    headers: HeaderMap,
+    Path(login): Path<String>,
+    Json(b): Json<ScheduleBody>,
+) -> Result<(StatusCode, Json<Value>), ApiError> {
+    let email = app.user(&headers)?;
+    check_student(&app, &email, &headers, &login)?;
+    valid_send_at(b.send_at)?;
+    let subject = b.subject.trim().to_string();
+    let body = b.body.trim().to_string();
+    if subject.is_empty() || body.is_empty() {
+        return Err(ApiError(StatusCode::BAD_REQUEST, "bad_request"));
+    }
+    if subject.chars().count() > MAX_SUBJECT_CHARS {
+        return Err(ApiError(StatusCode::BAD_REQUEST, "subject_long"));
+    }
+    if body.chars().count() > MAX_BODY_CHARS {
+        return Err(ApiError(StatusCode::BAD_REQUEST, "body_long"));
+    }
+    let reply_id = b.reply_id.filter(|s| !s.is_empty());
+    if let Some(ref rid) = reply_id {
+        let ok = if b.via_web {
+            rid.strip_prefix("5-").is_some_and(|n| !n.is_empty() && n.bytes().all(|c| c.is_ascii_digit()))
+        } else {
+            !rid.is_empty() && rid.bytes().all(|c| c.is_ascii_digit())
+        };
+        if !ok || rid.len() > 40 {
+            return Err(ApiError(StatusCode::BAD_REQUEST, "bad_request"));
+        }
+    } else {
+        if b.receivers.is_empty() || b.receivers.len() > MAX_SCHEDULED_RECEIVERS {
+            return Err(ApiError(StatusCode::BAD_REQUEST, "bad_request"));
+        }
+        if b.via_web {
+            let mut kind: Option<&str> = None;
+            for r in &b.receivers {
+                let (k, id) = r.split_once('/').ok_or(ApiError(StatusCode::BAD_REQUEST, "bad_request"))?;
+                if k.is_empty()
+                    || id.is_empty()
+                    || r.len() > 64
+                    || !k.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_')
+                    || !id.bytes().all(|c| c.is_ascii_digit())
+                {
+                    return Err(ApiError(StatusCode::BAD_REQUEST, "bad_request"));
+                }
+                if let Some(prev) = kind {
+                    if prev != k {
+                        return Err(ApiError(StatusCode::BAD_REQUEST, "one_group"));
+                    }
+                } else {
+                    kind = Some(k);
+                }
+            }
+        } else if b.receivers.iter().any(|r| r.is_empty() || r.len() > 64 || !r.bytes().all(|c| c.is_ascii_digit())) {
+            return Err(ApiError(StatusCode::BAD_REQUEST, "bad_request"));
+        }
+    }
+    let receiver_names: Vec<String> = b
+        .receiver_names
+        .into_iter()
+        .take(MAX_SCHEDULED_RECEIVERS)
+        .map(|n| n.trim().chars().take(120).collect())
+        .filter(|n: &String| !n.is_empty())
+        .collect();
+    let payload = ScheduledPayload {
+        subject,
+        body,
+        receivers: if reply_id.is_some() { Vec::new() } else { b.receivers },
+        receiver_names,
+        reply_id,
+        via_web: b.via_web,
+    };
+    let Some(id) = app.store.add_scheduled(&email, &login, b.send_at, &payload).map_err(db_err)? else {
+        return Err(ApiError(StatusCode::CONFLICT, "schedule_full"));
+    };
+    if let Some(s) = sid(&headers) {
+        app.store.share_tokens(&email, s).map_err(db_err)?;
+    }
+    Ok((StatusCode::CREATED, Json(json!({ "id": id }))))
+}
+
+async fn update_scheduled(
+    State(app): Shared,
+    headers: HeaderMap,
+    Path((login, id)): Path<(String, i64)>,
+    Json(b): Json<RescheduleBody>,
+) -> Result<StatusCode, ApiError> {
+    let email = app.user(&headers)?;
+    check_student(&app, &email, &headers, &login)?;
+    valid_send_at(b.send_at)?;
+    if !app.store.update_scheduled(&email, &login, id, b.send_at).map_err(db_err)? {
+        return Err(ApiError(StatusCode::NOT_FOUND, "not_found"));
+    }
+    if let Some(s) = sid(&headers) {
+        app.store.share_tokens(&email, s).map_err(db_err)?;
+    }
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn delete_scheduled(
+    State(app): Shared,
+    headers: HeaderMap,
+    Path((login, id)): Path<(String, i64)>,
+) -> Result<StatusCode, ApiError> {
+    let email = app.user(&headers)?;
+    check_student(&app, &email, &headers, &login)?;
+    if !app.store.remove_scheduled(&email, &login, id).map_err(db_err)? {
+        return Err(ApiError(StatusCode::NOT_FOUND, "not_found"));
+    }
+    if app.store.devices(&email).map_err(db_err)?.is_empty()
+        && !app.store.has_pending_scheduled(&email).map_err(db_err)?
+        && let Some(s) = sid(&headers)
+    {
+        app.store.unshare_tokens(&email, s).map_err(db_err)?;
+    }
+    app.store.purge().map_err(db_err)?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -731,6 +923,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     });
     tokio::spawn(watch::run(app.clone()));
     tokio::spawn(breaks::run(app.clone()));
+    tokio::spawn(schedule::run(app.clone()));
 
     let bind = env("BIND", "127.0.0.1:8080");
     let listener = tokio::net::TcpListener::bind(&bind).await?;
@@ -750,6 +943,8 @@ fn router(app: Arc<App>, web_dir: &str) -> Router {
         .route("/api/admin/emails/{email}", delete(revoke))
         .route("/api/push", get(feeds).post(add_device).put(device_off).delete(remove_device))
         .route("/api/activity/{login}", get(activity))
+        .route("/api/scheduled/{login}", get(list_scheduled).post(create_scheduled))
+        .route("/api/scheduled/{login}/{id}", put(update_scheduled).delete(delete_scheduled))
         .route("/api/s/{login}/{*path}", get(proxy).post(write))
         .route("/api/w/{login}/{*path}", get(website).post(website_write))
         // Message bodies are plain text; nothing the app sends comes near this.
@@ -898,6 +1093,29 @@ mod tests {
         // Another family's student is not on this account.
         assert_eq!(ask(Method::GET, "/api/s/2u/Grades", &user, None).await, refused(404, "no_account"));
         assert_eq!(ask(Method::POST, "/api/w/2u/wiadomosci/5", &user, Some(json!([]))).await, refused(404, "no_account"));
+        assert_eq!(ask(Method::GET, "/api/scheduled/1u", "0000", None).await, refused(401, "unauthorized"));
+        assert_eq!(ask(Method::GET, "/api/scheduled/2u", &user, None).await, refused(404, "no_account"));
+
+        // Scheduled messages: validation, sharing tokens while pending, rescheduling, and returning tokens on cancel.
+        let future = breaks::unix_now() + 3600;
+        let past_msg = json!({ "sendAt": breaks::unix_now() - 60, "subject": "T", "body": "B", "receivers": ["1"] });
+        assert_eq!(ask(Method::POST, "/api/scheduled/1u", &user, Some(past_msg)).await, refused(400, "bad_send_at"));
+        let good_msg = json!({ "sendAt": future, "subject": "Plan", "body": "Treść", "receivers": ["1"], "receiverNames": ["Anna Nowak"] });
+        let created = http
+            .post(format!("{base}/api/scheduled/1u"))
+            .header(header::COOKIE, format!("sid={user}"))
+            .json(&good_msg)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(created.status(), 201);
+        let sched_id = created.json::<Value>().await.unwrap()["id"].as_i64().unwrap();
+        assert!(app.store.tokens("user@x.pl", None).is_some(), "server keeps a copy while a scheduled message is pending");
+        assert_eq!(ask(Method::PUT, &format!("/api/scheduled/1u/{sched_id}"), &admin, Some(json!({ "sendAt": future + 60 }))).await, refused(404, "not_found"));
+        assert_eq!(ask(Method::PUT, &format!("/api/scheduled/1u/{sched_id}"), &user, Some(json!({ "sendAt": future + 60 }))).await.0, 204);
+        assert_eq!(ask(Method::DELETE, &format!("/api/scheduled/1u/{sched_id}"), &user, None).await.0, 204);
+        assert!(app.store.tokens("user@x.pl", None).is_none(), "cancelling the last scheduled message returns tokens to the session");
+        assert!(app.store.tokens("user@x.pl", Some(&user)).is_some());
 
         // A session does not outlive the address on the list.
         assert_eq!(ask(Method::GET, "/api/me", &guest, None).await.0, 200);

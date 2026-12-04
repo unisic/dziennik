@@ -534,6 +534,9 @@ async fn round(app: &App, all: bool) {
         let (Some(tokens), Ok(devices), Ok(feeds)) = (app.store.tokens(email, None), app.store.devices(email), app.store.feeds(email)) else {
             continue;
         };
+        if devices.is_empty() {
+            continue;
+        }
         for account in tokens.accounts.iter().filter(|a| a.access_token.is_some()) {
             let (register, error) =
                 feeds.iter().find(|f| f.0 == account.login).map_or(("", ""), |f| (f.1.as_str(), f.3.as_str()));

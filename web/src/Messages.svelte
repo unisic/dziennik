@@ -1,10 +1,10 @@
 <script>
   import { untrack } from 'svelte';
   import { SvelteSet } from 'svelte/reactivity';
-  import { synergia, resource, byId, message } from './api.svelte.js';
+  import { api, put, synergia, resource, byId, message } from './api.svelte.js';
   import { viaWeb, useWeb, folder as webFolder, message as webMessage, fileLink, refreshUnread } from './webmail.js';
   import { hue } from './Lessons.svelte';
-  import { fmtUnix, ago, person, plain, initials, plural } from './util.js';
+  import { fmtUnix, ago, person, plain, initials, plural, localInput } from './util.js';
   import Async from './Async.svelte';
   import Rich from './Rich.svelte';
   import Icon from './Icon.svelte';
@@ -12,7 +12,7 @@
   import Files from './Files.svelte';
   import { t } from './i18n.js';
 
-  /** `arg` from the route: `<id>` opens a message, `nowa` writes one, `nowa/<id>` answers <id>. */
+  /** `arg` from the route: `<id>` opens a message, `nowa` writes one, `nowa/<id>` answers <id>, `zaplanowana/<id>` opens a scheduled one. */
   let { login, arg } = $props();
 
   /**
@@ -74,6 +74,8 @@
       return [];
     });
 
+  const loadScheduled = (login) => api(`scheduled/${encodeURIComponent(login)}`).then((r) => r.messages ?? []);
+
   /** Messages opened on this visit: the list remembered from before still has them unread until it reloads. */
   const opened = new SvelteSet();
   const unread = (m) => m.unread && !opened.has(String(m.id));
@@ -102,7 +104,9 @@
     };
   }
 
-  const route = $derived(/^(?:((?:\d-)?\d+)|nowa(?:\/((?:\d-)?\d+))?)$/.exec(arg ?? ''));
+  const scheduledRoute = $derived(/^zaplanowana\/(\d+)$/.exec(arg ?? ''));
+  const scheduledId = $derived(scheduledRoute ? Number(scheduledRoute[1]) : null);
+  const route = $derived(scheduledId ? null : /^(?:((?:\d-)?\d+)|nowa(?:\/((?:\d-)?\d+))?)$/.exec(arg ?? ''));
   const id = $derived(route?.[1] ?? route?.[2] ?? null);
   const composing = $derived(Boolean(route) && route[1] === undefined);
   let folder = $state('in');
@@ -110,9 +114,31 @@
   const query = $derived(search.trim().toLowerCase());
   let reload = $state(0);
   let sentId = $state(null);
+  let scheduledToast = $state('');
   const data = resource(
-    () => (reload, id ? loadOne(login, id) : composing ? Promise.resolve(null) : onWeb ? webFolder(login, folder) : loadList(login)),
-    () => (id ? `message/${login}/${id}` : composing ? undefined : `messages/${login}/${onWeb ? folder : 'api'}`),
+    () =>
+      (reload,
+      scheduledId
+        ? loadScheduled(login)
+        : id
+          ? loadOne(login, id)
+          : composing
+            ? Promise.resolve(null)
+            : folder === 'scheduled'
+              ? loadScheduled(login)
+              : onWeb
+                ? webFolder(login, folder)
+                : loadList(login)),
+    () =>
+      scheduledId
+        ? undefined
+        : id
+          ? `message/${login}/${id}`
+          : composing
+            ? undefined
+            : folder === 'scheduled'
+              ? undefined
+              : `messages/${login}/${onWeb ? folder : 'api'}`,
   );
 
   let marking = $state(false);
@@ -146,12 +172,105 @@
     location.replace(newId ? `#/wiadomosci/${newId}` : '#/wiadomosci');
     history.replaceState({ from }, '');
   }
+
+  function scheduled(newId) {
+    scheduledToast = t('Wiadomość zaplanowana.');
+    folder = 'scheduled';
+    reload++;
+    const from = history.state?.from;
+    location.replace(newId ? `#/wiadomosci/zaplanowana/${newId}` : '#/wiadomosci');
+    history.replaceState({ from }, '');
+  }
+
+  const currentScheduled = $derived(scheduledId && Array.isArray(data.data) ? data.data.find((m) => m.id === scheduledId) ?? null : null);
+  let rescheduleAt = $state('');
+  let schedBusy = $state(false);
+  let schedError = $state('');
+
+  $effect(() => {
+    if (!currentScheduled) return;
+    const base = Math.max(currentScheduled.sendAt, Math.floor(Date.now() / 1000) + 3600);
+    rescheduleAt = localInput(base);
+    schedError = '';
+  });
+
+  async function reschedule(e) {
+    e.preventDefault();
+    schedError = '';
+    const ts = Math.floor(new Date(rescheduleAt).getTime() / 1000);
+    if (!Number.isFinite(ts) || ts < Math.floor(Date.now() / 1000) + 30) {
+      return (schedError = t('Wybierz datę i godzinę w przyszłości.'));
+    }
+    schedBusy = true;
+    try {
+      await put(`scheduled/${encodeURIComponent(login)}/${scheduledId}`, { sendAt: ts });
+      scheduledToast = t('Zmieniono termin wysłania.');
+      reload++;
+    } catch (err) {
+      schedError = message(err);
+    } finally {
+      schedBusy = false;
+    }
+  }
+
+  async function cancelScheduled() {
+    schedError = '';
+    schedBusy = true;
+    try {
+      await api(`scheduled/${encodeURIComponent(login)}/${scheduledId}`, { method: 'DELETE' });
+      scheduledToast = '';
+      folder = 'scheduled';
+      reload++;
+      location.replace('#/wiadomosci');
+    } catch (err) {
+      schedError = message(err);
+    } finally {
+      schedBusy = false;
+    }
+  }
 </script>
 
 {#if composing}
   <Async r={data}>
     {#snippet children(original)}
-      <Compose {login} {original} replyId={id} onsent={sent} />
+      <Compose {login} {original} replyId={id} onsent={sent} onscheduled={scheduled} />
+    {/snippet}
+  </Async>
+{:else if scheduledId}
+  <p><a class="back" href="#/wiadomosci" onclick={() => { folder = 'scheduled'; scheduledToast = ''; }}><Icon name="left" size={18} />{t('Zaplanowane')}</a></p>
+  <h1 class="title" tabindex="-1">{currentScheduled?.subject || t('Zaplanowana wiadomość')}</h1>
+  {#if scheduledToast}<p class="toast" role="status">{scheduledToast}</p>{/if}
+  <Async r={data} empty={t('Brak zaplanowanych wiadomości.')}>
+    {#snippet children()}
+      {#if !currentScheduled}
+        <p class="center muted" role="status">{t('Ta wiadomość została już wysłana albo anulowana.')}</p>
+      {:else}
+        {@const to = currentScheduled.receiverNames?.join(', ') || '…'}
+        <article class="card message">
+          <div class="meta">
+            <span class="avatar small hue" style:--hue={hue({ Name: to }, false)} aria-hidden="true">{initials(to)}</span>
+            <p>
+              <strong>{t('Do:')} {to}</strong><br />
+              <span class="muted">{t('Zaplanowano na:')} {fmtUnix(currentScheduled.sendAt)}</span>
+            </p>
+          </div>
+          {#if currentScheduled.error}
+            <p class="error" role="alert">{t('Nie udało się wysłać:')} {message({ message: currentScheduled.error })}</p>
+          {/if}
+          <Rich text={currentScheduled.body} />
+        </article>
+        <form class="card compose scheduled-actions" onsubmit={reschedule}>
+          <label>
+            {t('Data i godzina wysłania')}
+            <input type="datetime-local" name="sendAt" required min={localInput(Math.floor(Date.now() / 1000) + 60)} bind:value={rescheduleAt} />
+          </label>
+          {#if schedError}<p class="error" role="alert">{schedError}</p>{/if}
+          <div class="row-actions">
+            <button class="primary" disabled={schedBusy}>{currentScheduled.error ? t('Ponów wysyłkę') : t('Zmień termin')}</button>
+            <button type="button" class="danger" disabled={schedBusy} onclick={cancelScheduled}>{t('Anuluj wysłanie')}</button>
+          </div>
+        </form>
+      {/if}
     {/snippet}
   </Async>
 {:else if id}
@@ -198,45 +317,80 @@
     <div class="segmented" role="group" aria-label={t('Folder')}>
       <button aria-pressed={folder === 'in'} onclick={() => (folder = 'in')}>{t('Odebrane')}</button>
       <button aria-pressed={folder === 'out'} onclick={() => (folder = 'out')}>{t('Wysłane')}</button>
+      <button aria-pressed={folder === 'scheduled'} onclick={() => (folder = 'scheduled')}>{t('Zaplanowane')}</button>
     </div>
     <a class="button primary" href="#/wiadomosci/nowa"><Icon name="pencil" size={20} /><span>{t('Napisz')}</span></a>
   </div>
-  <Async r={data} empty={t('Brak wiadomości.')}>
-    {#snippet children(list)}
-      {@const inFolder = list.filter((m) => m.sent === (folder === 'out'))}
-      {@const shown = query ? inFolder.filter((m) => `${m.who} ${m.title}`.toLowerCase().includes(query)) : inFolder}
-      {#if inFolder.length}
-        <input class="search" type="search" placeholder={t('Szukaj nadawcy lub tematu…')} aria-label={t('Szukaj w wiadomościach')} autocomplete="off" enterkeyhint="search" bind:value={search} />
-      {/if}
-      {@const unreadCount = folder === 'in' ? inFolder.filter(unread).length : 0}
-      {#if unreadCount}
-        <!-- The list's own header: how many are new, and the one action on all of them. -->
-        <div class="list-head">
-          <span><strong class="new">{unreadCount}</strong> {plural(unreadCount, ['nieprzeczytana', 'nieprzeczytane', 'nieprzeczytanych'])}</span>
-          <button class="link mark-all" disabled={marking} onclick={() => markAll(inFolder)}>
-            <Icon name="check" size={16} />{marking ? t('Oznaczanie…') : t('Oznacz jako przeczytane')}
-          </button>
-        </div>
-      {/if}
-      {#if markError}<p class="error" role="alert">{markError}</p>{/if}
-      {#if !shown.length}
-        <p class="center muted" role="status">{query ? t('Brak wiadomości pasujących do wyszukiwania.') : t('Brak wiadomości.')}</p>
-      {:else}
-        <ul class="card list messages">
-          {#each shown as m (m.id)}
-            <li class:unread={unread(m)}>
-              <a href="#/wiadomosci/{m.id}">
-                <span class="avatar hue" style:--hue={hue({ Name: m.who }, false)} aria-hidden="true">{initials(m.who)}</span>
-                <span class="grow">
-                  <span class="who"><span>{folder === 'out' ? `${t('Do:')} ` : ''}{m.who}</span>{#if m.role}<small class="muted role">{m.role}</small>{/if}</span>
-                  <small class="subject">{m.title}</small>
-                </span>
-                <time title={fmtUnix(m.date)}>{ago(m.date)}</time>
-              </a>
-            </li>
-          {/each}
-        </ul>
-      {/if}
-    {/snippet}
-  </Async>
+  {#if folder === 'scheduled'}
+    <Async r={data} empty={t('Brak zaplanowanych wiadomości.')}>
+      {#snippet children(list)}
+        {@const shown = query ? list.filter((m) => `${(m.receiverNames ?? []).join(' ')} ${m.subject}`.toLowerCase().includes(query)) : list}
+        {#if list.length}
+          <input class="search" type="search" placeholder={t('Szukaj odbiorcy lub tematu…')} aria-label={t('Szukaj w wiadomościach')} autocomplete="off" enterkeyhint="search" bind:value={search} />
+        {/if}
+        {#if !shown.length}
+          <p class="center muted" role="status">{query ? t('Brak wiadomości pasujących do wyszukiwania.') : t('Brak zaplanowanych wiadomości.')}</p>
+        {:else}
+          <ul class="card list messages">
+            {#each shown as m (m.id)}
+              {@const who = m.receiverNames?.join(', ') || '…'}
+              <li>
+                <a href="#/wiadomosci/zaplanowana/{m.id}" onclick={() => (scheduledToast = '')}>
+                  <span class="avatar hue" style:--hue={hue({ Name: who }, false)} aria-hidden="true">{initials(who)}</span>
+                  <span class="grow">
+                    <span class="who"><span>{t('Do:')} {who}</span></span>
+                    <small class="subject">{m.subject}</small>
+                  </span>
+                  {#if m.error}
+                    <time class="sched-err">{t('Błąd wysyłki')}</time>
+                  {:else}
+                    <time title={fmtUnix(m.sendAt)}>{fmtUnix(m.sendAt)}</time>
+                  {/if}
+                </a>
+              </li>
+            {/each}
+          </ul>
+        {/if}
+      {/snippet}
+    </Async>
+  {:else}
+    <Async r={data} empty={t('Brak wiadomości.')}>
+      {#snippet children(list)}
+        {@const inFolder = list.filter((m) => m.sent === (folder === 'out'))}
+        {@const shown = query ? inFolder.filter((m) => `${m.who} ${m.title}`.toLowerCase().includes(query)) : inFolder}
+        {#if inFolder.length}
+          <input class="search" type="search" placeholder={t('Szukaj nadawcy lub tematu…')} aria-label={t('Szukaj w wiadomościach')} autocomplete="off" enterkeyhint="search" bind:value={search} />
+        {/if}
+        {@const unreadCount = folder === 'in' ? inFolder.filter(unread).length : 0}
+        {#if unreadCount}
+          <!-- The list's own header: how many are new, and the one action on all of them. -->
+          <div class="list-head">
+            <span><strong class="new">{unreadCount}</strong> {plural(unreadCount, ['nieprzeczytana', 'nieprzeczytane', 'nieprzeczytanych'])}</span>
+            <button class="link mark-all" disabled={marking} onclick={() => markAll(inFolder)}>
+              <Icon name="check" size={16} />{marking ? t('Oznaczanie…') : t('Oznacz jako przeczytane')}
+            </button>
+          </div>
+        {/if}
+        {#if markError}<p class="error" role="alert">{markError}</p>{/if}
+        {#if !shown.length}
+          <p class="center muted" role="status">{query ? t('Brak wiadomości pasujących do wyszukiwania.') : t('Brak wiadomości.')}</p>
+        {:else}
+          <ul class="card list messages">
+            {#each shown as m (m.id)}
+              <li class:unread={unread(m)}>
+                <a href="#/wiadomosci/{m.id}">
+                  <span class="avatar hue" style:--hue={hue({ Name: m.who }, false)} aria-hidden="true">{initials(m.who)}</span>
+                  <span class="grow">
+                    <span class="who"><span>{folder === 'out' ? `${t('Do:')} ` : ''}{m.who}</span>{#if m.role}<small class="muted role">{m.role}</small>{/if}</span>
+                    <small class="subject">{m.title}</small>
+                  </span>
+                  <time title={fmtUnix(m.date)}>{ago(m.date)}</time>
+                </a>
+              </li>
+            {/each}
+          </ul>
+        {/if}
+      {/snippet}
+    </Async>
+  {/if}
 {/if}

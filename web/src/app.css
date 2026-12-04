@@ -1205,8 +1205,8 @@ section.card.today > h2 {
   background: var(--raised);
 }
 
-/* Narrower than 360px the folders and "Napisz" overrun the screen: the button keeps its pencil, a screen reader its word. */
-@media (max-width: 359px) {
+/* Narrower than 480px the three folders and "Napisz" overrun the screen: the button keeps its pencil, a screen reader its word. */
+@media (max-width: 479px) {
   .toolbar .button {
     width: var(--tap);
     padding: 0;
@@ -1223,7 +1223,7 @@ section.card.today > h2 {
 
 @media (min-width: 600px) {
   .toolbar .segmented {
-    flex: 0 1 20rem;
+    flex: 0 1 26rem;
   }
 
   .toolbar > :last-child:not(:first-child) {
@@ -2966,6 +2966,29 @@ article.note > .rich {
 .compose h2,
 .compose p {
   margin: 0;
+}
+
+.schedule-row {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.scheduled-actions {
+  margin-top: var(--space-3);
+}
+
+.row-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.row-actions .danger {
+  color: var(--danger);
+}
+
+.messages time.sched-err {
+  color: var(--danger);
 }
 
 .receivers {

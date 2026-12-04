@@ -94,6 +94,13 @@ Ograniczenia: jedna wiadomość trafia do osób z jednej grupy (tak działa form
 adresatów", bez załączników, bez cytatu w odpowiedzi; z folderu widać tylko pierwszą stronę. Zadania domowe takiego
 konta: sam komunikat.
 
+Nową wiadomość i odpowiedź można zaplanować na wybraną datę i godzinę ("Zaplanuj wysłanie" w formularzu; `POST/GET/PUT/DELETE /api/scheduled/{login}`, `src/schedule.rs`):
+serwer zapisuje jej odbiorców, temat, treść i termin zaszyfrowane kluczem `SECRET_KEY` (najwyżej 50 wiadomości na osobę),
+a o wybranej minucie wysyła ją przez API Librusa albo — dla kont bez Mobilnych Dodatków — przez formularz strony Synergii,
+po czym usuwa ją z kolejki. Zaplanowane wiadomości widać w zakładce "Zaplanowane", gdzie można zmienić ich termin albo je
+anulować; nieudana wysyłka nie jest ponawiana automatycznie, tylko pokazuje błąd przy wiadomości i czeka na zmianę terminu
+albo anulowanie.
+
 Nieobsługiwane: oceny opisowe z nowego modułu (`Auth/DescriptiveGradingSystem`), moduł usprawiedliwień Librusa, usuwanie
 wiadomości, posiłki, przedszkola.
 

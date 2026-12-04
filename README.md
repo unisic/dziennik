@@ -19,8 +19,8 @@ Hasła nie zapisuje, tokeny trzyma zaszyfrowane.
 - **Oceny:** średnie także wtedy, gdy szkoła ich nie podaje albo wpisuje oceny jako opisowe, przy punktach procent
   zdobytych punktów, przy ocenach procentowych ich średnia, średnia ze wszystkich przedmiotów, symulator "co jeśli
   dostanę 5".
-- **Wiadomości:** czytanie, pisanie i odpowiadanie, załączniki do pobrania, "Oznacz jako przeczytane" z potwierdzeniem;
-  przy wysłanej przez stronę Synergii, kto i kiedy ją przeczytał.
+- **Wiadomości:** czytanie, pisanie i odpowiadanie, planowanie wysłania na wybraną godzinę, załączniki do pobrania,
+  "Oznacz jako przeczytane" z potwierdzeniem; przy wysłanej przez stronę Synergii, kto i kiedy ją przeczytał.
   Konta bez Mobilnych Dodatków czytają i piszą przez stronę Synergii.
 - **Powiadomienia** (Web Push): zmiany w dzienniku co 10 minut ze szczegółami (ocena i przedmiot, nieobecność i lekcja,
   nadawca i temat wiadomości), szczęśliwy numerek, przerwy. Rodzaje i cisza nocna osobno dla każdego urządzenia.
@@ -92,12 +92,15 @@ worker.
 - **Tokeny Librusa** każdej sesji leżą w SQLite zaszyfrowane (AES-256-GCM) kluczem wyprowadzonym z ciasteczka tej
   sesji. Baza trzyma tylko skrót ciasteczka, z którego klucza nie da się odtworzyć, więc ani plik bazy, ani kopia zapasowa, ani `SECRET_KEY` nie otwierają
   tokenów bez zalogowanej przeglądarki. Każde urządzenie ma własną kopię.
-- **Wyjątek to powiadomienia:** serwer musi czytać Librusa, gdy aplikacja jest zamknięta. Włączenie powiadomień
-  przenosi tokeny tej sesji do kopii szyfrowanej `SECRET_KEY`, którą serwer otwiera sam; wtedy powstają też urządzenia
-  (z wyłączonymi rodzajami i godzinami ciszy), stan kanałów i aktywność. Wyłączenie powiadomień na ostatnim urządzeniu
-  przenosi tokeny z powrotem do sesji i kasuje kopię oraz aktywność. Inne sesje, które z tej kopii korzystały, logują
-  się ponownie. Po aktualizacji do tej wersji osoby bez powiadomień logują się raz ponownie, bo ich dotychczasowa
-  kopia jest kasowana.
+- **Wyjątek to powiadomienia i zaplanowane wiadomości:** serwer musi rozmawiać z Librusem, gdy aplikacja jest
+  zamknięta. Włączenie powiadomień albo zaplanowanie wiadomości przenosi tokeny tej sesji do kopii szyfrowanej
+  `SECRET_KEY`, którą serwer otwiera sam; przy powiadomieniach powstają też urządzenia (z wyłączonymi rodzajami i
+  godzinami ciszy), stan kanałów i aktywność, a przy zaplanowanych wiadomościach ich zaszyfrowana treść (odbiorcy,
+  temat, treść, czas wysłania; do 50 na osobę, kasowana zaraz po wysłaniu albo anulowaniu). Wyłączenie powiadomień na
+  ostatnim urządzeniu (gdy nie ma oczekujących zaplanowanych wiadomości) albo anulowanie ostatniej zaplanowanej
+  wiadomości (gdy nie ma powiadomień) przenosi tokeny z powrotem do sesji i kasuje kopię serwerową (a wyłączenie
+  powiadomień także aktywność). Inne sesje, które z tej kopii korzystały, logują się ponownie. Po aktualizacji do tej
+  wersji osoby bez powiadomień logują się raz ponownie, bo ich dotychczasowa kopia jest kasowana.
 - **Czego to nie chroni:** hasło przy logowaniu i dane z dziennika przechodzą przez serwer w chwili użycia. Adres
   e-mail, lista dostępu, nazwy uczniów w kopii dla powiadomień oraz wyłączone rodzaje i godziny ciszy urządzeń są
   czytelne dla serwera, a dzisiejsze lekcje dla powiadomień o przerwach leżą w pamięci procesu do następnego dnia albo

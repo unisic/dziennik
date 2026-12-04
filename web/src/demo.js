@@ -530,6 +530,54 @@ export function answer(path, init = {}) {
   if (!accounts.has(login)) accounts.set(login, build(login));
   const d = accounts.get(login);
   if (kind === 'activity') return reply(200, { entries: d.activity });
+  if (kind === 'scheduled') {
+    d.scheduled ??=
+      login === 'demo1'
+        ? [
+            {
+              id: 1,
+              sendAt: unix(ahead(1), '08:00'),
+              subject: 'Usprawiedliwienie nieobecności',
+              body: 'Dzień dobry,\n\nproszę o usprawiedliwienie nieobecności Zuzanny na pierwszych dwóch lekcjach w piątek z powodu wizyty u lekarza.\n\nPozdrawiam,\nAnna Kowalczyk',
+              receivers: ['1'],
+              receiverNames: ['Katarzyna Wiśniewska'],
+              replyId: null,
+              viaWeb: false,
+              error: '',
+            },
+          ]
+        : [];
+    if (method === 'GET' && !rest.length) {
+      return reply(200, { messages: [...d.scheduled].sort((a, b) => a.sendAt - b.sendAt || a.id - b.id) });
+    }
+    if (method === 'POST' && !rest.length) {
+      const id = (d.scheduled.reduce((m, x) => Math.max(m, x.id), 0) || 0) + 1;
+      d.scheduled.push({
+        id,
+        sendAt: body.sendAt,
+        subject: body.subject,
+        body: body.body,
+        receivers: body.receivers ?? [],
+        receiverNames: body.receiverNames ?? [],
+        replyId: body.replyId ?? null,
+        viaWeb: Boolean(body.viaWeb),
+        error: '',
+      });
+      return reply(201, { id });
+    }
+    const sid = Number(rest[0]);
+    const idx = d.scheduled.findIndex((m) => m.id === sid);
+    if (method === 'PUT' && idx >= 0) {
+      d.scheduled[idx].sendAt = body.sendAt;
+      d.scheduled[idx].error = '';
+      return reply(204);
+    }
+    if (method === 'DELETE' && idx >= 0) {
+      d.scheduled.splice(idx, 1);
+      return reply(204);
+    }
+    return reply(404, { error: 'not_found' });
+  }
   const out = kind === 's' ? synergia(d, method, rest.join('/'), query, body) : null;
   return out ? reply(200, out) : reply(404, { Status: 'Error', Code: 'NotFound' });
 }

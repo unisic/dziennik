@@ -19,6 +19,8 @@ const MAX_DEVICES_PER_USER: i64 = 5;
 const MAX_ACTIVITY: i64 = 300;
 /// Cap on the admin-managed access list; it also bounds the login rate-limit map.
 const MAX_ALLOWED: i64 = 500;
+/// Scheduled messages waiting to be sent per user.
+pub const MAX_SCHEDULED_PER_USER: i64 = 50;
 
 #[derive(Serialize, Deserialize, Clone)]
 pub struct Account {
@@ -35,6 +37,30 @@ pub struct Tokens {
     pub access: String,
     pub refresh: String,
     pub accounts: Vec<Account>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct ScheduledPayload {
+    pub subject: String,
+    pub body: String,
+    #[serde(default)]
+    pub receivers: Vec<String>,
+    #[serde(default)]
+    pub receiver_names: Vec<String>,
+    #[serde(default)]
+    pub reply_id: Option<String>,
+    #[serde(default)]
+    pub via_web: bool,
+}
+
+#[derive(Clone, Debug)]
+pub struct Scheduled {
+    pub id: i64,
+    pub email: String,
+    pub login: String,
+    pub send_at: i64,
+    pub payload: ScheduledPayload,
+    pub error: String,
 }
 
 // ponytail: one connection behind a std Mutex, queries are sub-millisecond and never
@@ -86,18 +112,21 @@ fn session_cipher(sid: &str) -> Aes256Gcm {
     Aes256Gcm::new_from_slice(&Sha256::digest(format!("tokens/{sid}").as_bytes())[..]).expect("32-byte key")
 }
 
-/// Drops what nobody may use any more: sessions that ran out, users with neither a session nor a device, and, once no
-/// device is left to notify, the copy of the tokens the server keeps for notifications with the history it wrote.
+/// Drops what nobody may use any more: sessions that ran out, users with neither a session, a device nor a pending
+/// scheduled message, and, once neither a device nor a pending scheduled message needs it, the copy of the tokens
+/// the server keeps with SECRET_KEY.
 fn purge(db: &Connection) -> rusqlite::Result<()> {
     db.execute("DELETE FROM sessions WHERE expires <= ?1", [now()])?;
     db.execute(
         "DELETE FROM users WHERE NOT EXISTS(SELECT 1 FROM sessions WHERE sessions.email = users.email)
-         AND NOT EXISTS(SELECT 1 FROM devices WHERE devices.email = users.email)",
+         AND NOT EXISTS(SELECT 1 FROM devices WHERE devices.email = users.email)
+         AND NOT EXISTS(SELECT 1 FROM scheduled WHERE scheduled.email = users.email AND scheduled.error = '')",
         [],
     )?;
     db.execute(
         "UPDATE users SET tokens = x'' WHERE length(tokens) > 0
-         AND NOT EXISTS(SELECT 1 FROM devices WHERE devices.email = users.email)",
+         AND NOT EXISTS(SELECT 1 FROM devices WHERE devices.email = users.email)
+         AND NOT EXISTS(SELECT 1 FROM scheduled WHERE scheduled.email = users.email AND scheduled.error = '')",
         [],
     )?;
     db.execute("DELETE FROM feeds WHERE NOT EXISTS(SELECT 1 FROM devices WHERE devices.email = feeds.email)", [])?;
@@ -152,7 +181,16 @@ impl Store {
                  kind TEXT NOT NULL,
                  change TEXT NOT NULL,
                  resource TEXT NOT NULL);
-             CREATE INDEX IF NOT EXISTS activity_student ON activity(email, login, id);",
+             CREATE INDEX IF NOT EXISTS activity_student ON activity(email, login, id);
+             CREATE TABLE IF NOT EXISTS scheduled(
+                 id INTEGER PRIMARY KEY,
+                 email TEXT NOT NULL REFERENCES users(email) ON DELETE CASCADE,
+                 login TEXT NOT NULL,
+                 send_at INTEGER NOT NULL,
+                 payload BLOB NOT NULL,
+                 error TEXT NOT NULL DEFAULT '');
+             CREATE INDEX IF NOT EXISTS scheduled_due ON scheduled(send_at);
+             CREATE INDEX IF NOT EXISTS scheduled_owner ON scheduled(email, login, send_at);",
         )
         .map_err(|e| e.to_string())?;
         // Added later: the session's own copy of the tokens, sealed with `session_cipher`, NULL when the session uses
@@ -510,6 +548,92 @@ impl Store {
         self.conn().execute("DELETE FROM feeds WHERE email = ?1", [email])?;
         Ok(())
     }
+
+    fn scheduled_aad(email: &str, login: &str) -> String {
+        format!("scheduled/{email}/{login}")
+    }
+
+    fn decode_scheduled(&self, row: (i64, String, String, i64, Vec<u8>, String)) -> Option<Scheduled> {
+        let (id, email, login, send_at, blob, error) = row;
+        let plain = self.unseal(&Self::scheduled_aad(&email, &login), &blob)?;
+        let payload = serde_json::from_slice(&plain).ok()?;
+        Some(Scheduled { id, email, login, send_at, payload, error })
+    }
+
+    /// Stores a scheduled message encrypted under SECRET_KEY. None when the user hit `MAX_SCHEDULED_PER_USER`.
+    pub fn add_scheduled(&self, email: &str, login: &str, send_at: i64, payload: &ScheduledPayload) -> rusqlite::Result<Option<i64>> {
+        let blob = self.seal(&Self::scheduled_aad(email, login), &serde_json::to_vec(payload).expect("ScheduledPayload serialize"));
+        let db = self.conn();
+        let count: i64 = db.query_row("SELECT COUNT(*) FROM scheduled WHERE email = ?1", [email], |r| r.get(0))?;
+        if count >= MAX_SCHEDULED_PER_USER {
+            return Ok(None);
+        }
+        db.execute(
+            "INSERT INTO scheduled(email, login, send_at, payload, error) VALUES (?1, ?2, ?3, ?4, '')",
+            params![email, login, send_at, blob],
+        )?;
+        Ok(Some(db.last_insert_rowid()))
+    }
+
+    /// All scheduled messages of one student, earliest first.
+    pub fn scheduled(&self, email: &str, login: &str) -> rusqlite::Result<Vec<Scheduled>> {
+        let rows: Vec<_> = self
+            .conn()
+            .prepare("SELECT id, email, login, send_at, payload, error FROM scheduled WHERE email = ?1 AND login = ?2 ORDER BY send_at ASC, id ASC")?
+            .query_map([email, login], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)))?
+            .collect::<rusqlite::Result<_>>()?;
+        Ok(rows.into_iter().filter_map(|r| self.decode_scheduled(r)).collect())
+    }
+
+    /// Whether `email` has at least one scheduled message still waiting to be sent.
+    pub fn has_pending_scheduled(&self, email: &str) -> rusqlite::Result<bool> {
+        self.conn().query_row(
+            "SELECT EXISTS(SELECT 1 FROM scheduled WHERE email = ?1 AND error = '')",
+            [email],
+            |r| r.get(0),
+        )
+    }
+
+    /// Reschedules one message and clears any previous send error. False when no such message belongs to the caller.
+    pub fn update_scheduled(&self, email: &str, login: &str, id: i64, send_at: i64) -> rusqlite::Result<bool> {
+        let n = self.conn().execute(
+            "UPDATE scheduled SET send_at = ?4, error = '' WHERE id = ?1 AND email = ?2 AND login = ?3",
+            params![id, email, login, send_at],
+        )?;
+        Ok(n > 0)
+    }
+
+    /// Cancels one scheduled message belonging to `(email, login)`. False when absent.
+    pub fn remove_scheduled(&self, email: &str, login: &str, id: i64) -> rusqlite::Result<bool> {
+        let n = self.conn().execute(
+            "DELETE FROM scheduled WHERE id = ?1 AND email = ?2 AND login = ?3",
+            params![id, email, login],
+        )?;
+        Ok(n > 0)
+    }
+
+    /// Pending scheduled messages whose send time has arrived, earliest first.
+    pub fn due_scheduled(&self, up_to: i64) -> rusqlite::Result<Vec<Scheduled>> {
+        let rows: Vec<_> = self
+            .conn()
+            .prepare("SELECT id, email, login, send_at, payload, error FROM scheduled WHERE send_at <= ?1 AND error = '' ORDER BY send_at ASC, id ASC")?
+            .query_map([up_to], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)))?
+            .collect::<rusqlite::Result<_>>()?;
+        Ok(rows.into_iter().filter_map(|r| self.decode_scheduled(r)).collect())
+    }
+
+    /// Removes a scheduled message once Librus accepted it.
+    pub fn complete_scheduled(&self, id: i64) -> rusqlite::Result<()> {
+        self.conn().execute("DELETE FROM scheduled WHERE id = ?1", [id])?;
+        Ok(())
+    }
+
+    /// Records a technical error code when a scheduled send fails so it is not retried automatically.
+    pub fn fail_scheduled(&self, id: i64, error: &str) -> rusqlite::Result<()> {
+        let code: String = error.chars().take(64).collect();
+        self.conn().execute("UPDATE scheduled SET error = ?2 WHERE id = ?1", params![id, code])?;
+        Ok(())
+    }
 }
 
 #[cfg(test)]
@@ -661,5 +785,58 @@ mod tests {
         s.revoke("a@x.pl", true).unwrap();
         assert!(s.devices("a@x.pl").unwrap().is_empty() && s.feeds("a@x.pl").unwrap().is_empty());
         assert!(s.activity("a@x.pl", "1u").unwrap().is_empty());
+    }
+
+    #[test]
+    fn scheduled_messages() {
+        let s = Store::open(":memory:", &"ab".repeat(32)).expect("store");
+        let t = Tokens { access: "a".into(), refresh: "r".into(), accounts: vec![] };
+        let sid = s.new_session("a@x.pl", Some(&t)).unwrap();
+        let payload = ScheduledPayload {
+            subject: "Tajny temat".into(),
+            body: "Treść wiadomości".into(),
+            receivers: vec!["1".into()],
+            receiver_names: vec!["Anna Nowak".into()],
+            reply_id: None,
+            via_web: false,
+        };
+        let id = s.add_scheduled("a@x.pl", "1u", 2000, &payload).unwrap().unwrap();
+        s.share_tokens("a@x.pl", &sid).unwrap();
+
+        // Payload is encrypted in SQLite, never plaintext.
+        let raw: Vec<u8> = s.conn().query_row("SELECT payload FROM scheduled WHERE id = ?1", [id], |r| r.get(0)).unwrap();
+        assert!(!raw.windows(11).any(|w| w == b"Tajny temat"));
+
+        // Shared tokens survive purge while a pending scheduled message exists.
+        s.purge().unwrap();
+        assert!(s.tokens("a@x.pl", None).is_some());
+        assert!(s.has_pending_scheduled("a@x.pl").unwrap());
+        assert!(s.due_scheduled(1999).unwrap().is_empty());
+        assert_eq!(s.due_scheduled(2000).unwrap().len(), 1);
+
+        // Failure stops automatic retry until rescheduled.
+        s.fail_scheduled(id, "upstream").unwrap();
+        assert!(s.due_scheduled(3000).unwrap().is_empty());
+        assert!(!s.has_pending_scheduled("a@x.pl").unwrap());
+        assert!(s.update_scheduled("a@x.pl", "1u", id, 2500).unwrap());
+        assert!(!s.update_scheduled("b@x.pl", "1u", id, 2500).unwrap(), "only the owner can reschedule");
+        assert_eq!(s.due_scheduled(2500).unwrap().len(), 1);
+
+        // Completing drops the row; without devices, purge drops the server copy of tokens.
+        s.complete_scheduled(id).unwrap();
+        assert!(s.scheduled("a@x.pl", "1u").unwrap().is_empty());
+        s.purge().unwrap();
+        assert!(s.tokens("a@x.pl", None).is_none());
+
+        // Per-user cap and forget cascade.
+        for i in 0..MAX_SCHEDULED_PER_USER {
+            assert!(s.add_scheduled("a@x.pl", "1u", 3000 + i, &payload).unwrap().is_some());
+        }
+        assert!(s.add_scheduled("a@x.pl", "1u", 9999, &payload).unwrap().is_none());
+        let first = s.scheduled("a@x.pl", "1u").unwrap()[0].id;
+        assert!(!s.remove_scheduled("b@x.pl", "1u", first).unwrap());
+        assert!(s.remove_scheduled("a@x.pl", "1u", first).unwrap());
+        s.forget("a@x.pl").unwrap();
+        assert!(s.scheduled("a@x.pl", "1u").unwrap().is_empty());
     }
 }

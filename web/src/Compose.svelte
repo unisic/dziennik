@@ -1,14 +1,14 @@
 <script>
   import { untrack } from 'svelte';
-  import { synergia, lookup, write, message, resource, drafts, prefill } from './api.svelte.js';
-  import { person, short } from './util.js';
+  import { synergia, lookup, write, post, message, resource, drafts, prefill } from './api.svelte.js';
+  import { person, short, localInput } from './util.js';
   import Async from './Async.svelte';
   import Icon from './Icon.svelte';
   import { viaWeb, useWeb, groups as webGroups, send as webSend } from './webmail.js';
   import { t } from './i18n.js';
 
   /** `original` is the message being answered (from Messages' loadOne), or null for a new message. */
-  let { login, original = null, replyId = null, onsent } = $props();
+  let { login, original = null, replyId = null, onsent, onscheduled } = $props();
 
   /**
    * Recipient groups: one request per group, parents and guardians left out,
@@ -46,6 +46,16 @@
     });
   }, () => (replyId ? undefined : `book/${login}`));
 
+  function defaultSendAt() {
+    const d = new Date(Date.now() + 3600_000);
+    d.setMinutes(0, 0, 0);
+    if (d.getHours() >= 19 || d.getHours() < 7) {
+      if (d.getHours() >= 19) d.setDate(d.getDate() + 1);
+      d.setHours(8, 0, 0, 0);
+    }
+    return localInput(Math.floor(d.getTime() / 1000));
+  }
+
   // The parent remounts this form per message, so the starting subject is read once.
   const given = untrack(() => (original || replyId ? null : prefill.take()));
   let subject = $state(untrack(() => (original ? `Re: ${original.title}` : (given?.subject ?? ''))));
@@ -61,6 +71,8 @@
     wanted = [];
   });
   let filter = $state('');
+  let schedule = $state(false);
+  let sendAt = $state(defaultSendAt());
   let busy = $state(false);
   let error = $state('');
   let bodyField;
@@ -96,6 +108,35 @@
     error = '';
     if (!replyId && !picked.length) return (error = t('Wybierz odbiorcę wiadomości.'));
     if (!subject.trim() || !body.trim()) return (error = t('Uzupełnij temat i treść.'));
+    if (schedule) {
+      const ts = Math.floor(new Date(sendAt).getTime() / 1000);
+      if (!Number.isFinite(ts) || ts < Math.floor(Date.now() / 1000) + 30) {
+        return (error = t('Wybierz datę i godzinę w przyszłości.'));
+      }
+      if (subject.trim().length > 150) return (error = message({ message: 'subject_long' }));
+      if (body.trim().length > 20000) return (error = message({ message: 'body_long' }));
+      if (onWeb() && !replyId && new Set(picked.map((r) => r.split('/')[0])).size > 1) {
+        return (error = message({ message: 'one_group' }));
+      }
+      busy = true;
+      try {
+        const res = await post(`scheduled/${encodeURIComponent(login)}`, {
+          sendAt: ts,
+          subject,
+          body,
+          receivers: replyId ? [] : picked,
+          receiverNames: replyId ? (original?.from ? [original.from] : []) : picked.map((id) => names.get(id) ?? id),
+          replyId: replyId ? String(replyId) : null,
+          viaWeb: onWeb(),
+        });
+        onscheduled(res.id);
+      } catch (err) {
+        error = err.cause ?? message(err);
+      } finally {
+        busy = false;
+      }
+      return;
+    }
     busy = true;
     try {
       const msg = replyId
@@ -160,8 +201,22 @@
     {t('Treść')}
     <textarea name="body" required rows="8" bind:value={body} bind:this={bodyField}></textarea>
   </label>
+  <div class="schedule-row">
+    <label class="check">
+      <input type="checkbox" name="schedule" bind:checked={schedule} />
+      {t('Zaplanuj wysłanie')}
+    </label>
+    {#if schedule}
+      <label>
+        {t('Data i godzina wysłania')}
+        <input type="datetime-local" name="sendAt" required min={localInput(Math.floor(Date.now() / 1000) + 60)} bind:value={sendAt} />
+      </label>
+    {/if}
+  </div>
   {#if error}<p class="error" role="alert">{error}</p>{/if}
   <div class="dock">
-    <button class="primary send" disabled={busy}>{busy ? t('Wysyłanie…') : t('Wyślij')}</button>
+    <button class="primary send" disabled={busy}>
+      {busy ? (schedule ? t('Planowanie…') : t('Wysyłanie…')) : (schedule ? t('Zaplanuj') : t('Wyślij'))}
+    </button>
   </div>
 </form>

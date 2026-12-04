@@ -637,6 +637,28 @@ await until(`location.hash === '#/wiadomosci/15'`);
 const replyLog = (await log()).filter((l) => l.startsWith('POST /api/s/1001u/Messages ')).at(-1);
 check('reply: posted with originalMessageId, no receivers', replyLog === 'POST /api/s/1001u/Messages {"body": "Dziekuje", "originalMessageId": "11", "subject": "Re: Wycieczka"}', replyLog);
 
+await go('#/wiadomosci/nowa', `document.querySelectorAll('.receivers details').length > 0`);
+await js(`document.querySelector('.receivers details').open = true`);
+await js(`document.querySelector('.receivers details input[type=checkbox]').click()`);
+await setField('.compose input[name=subject]', 'Zaplanowana');
+await setField('.compose textarea', 'Wyślij jutro');
+await js(`document.querySelector('.compose input[name=schedule]').click()`);
+await until(`!!document.querySelector('.compose input[name=sendAt]')`);
+await submit();
+await until(`location.hash === '#/wiadomosci/zaplanowana/1' && !!document.querySelector('main article')`);
+check('scheduled: opens scheduled message with confirmation', (await text('.toast'))[0] === 'Wiadomość zaplanowana.' && (await text('main h1'))[0] === 'Zaplanowana');
+await clickText('.scheduled-actions button', 'Zmień termin');
+await until(`(document.querySelector('.toast')?.textContent ?? '') === 'Zmieniono termin wysłania.'`);
+check('scheduled: reschedule sends PUT and confirms', (await log()).some((l) => l.startsWith('PUT /api/scheduled/1001u/1 ')));
+await js(`document.querySelector('a.back').click()`);
+await until(`location.hash === '#/wiadomosci' && document.body.textContent.includes('Zaplanowana')`);
+check('scheduled: listed in the Scheduled folder', (await mainText()).includes('Do: Anna Nowak') && (await mainText()).includes('Zaplanowana'));
+await js(`document.querySelector('a[href="#/wiadomosci/zaplanowana/1"]').click()`);
+await until(`location.hash === '#/wiadomosci/zaplanowana/1' && !!document.querySelector('.scheduled-actions')`);
+await clickText('.scheduled-actions button', 'Anuluj wysłanie');
+await until(`location.hash === '#/wiadomosci' && document.body.textContent.includes('Brak zaplanowanych wiadomości.')`);
+check('scheduled: cancel deletes and empties the list', (await log()).some((l) => l === 'DELETE /api/scheduled/1001u/1'));
+
 await go('#/wiadomosci/12', `!!document.querySelector('main article .files')`);
 const files = await text('main article .files li');
 check('message: attachments listed, unnamed one numbered', JSON.stringify(files) === JSON.stringify(['regulamin.pdf', 'Załącznik 2']) && !(await mainText()).includes('Pobierzesz je'), files);

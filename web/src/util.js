@@ -6,6 +6,11 @@ const pad = (n) => String(n).padStart(2, '0');
 
 /** Local-date strings (YYYY-MM-DD) everywhere: Librus dates carry no zone and mean school-local days. */
 export const iso = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+/** Local `YYYY-MM-DDTHH:MM` for `<input type="datetime-local">` from unix seconds. */
+export const localInput = (unix) => {
+  const d = new Date(Number(unix) * 1000);
+  return `${iso(d)}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+};
 export const parse = (s) => {
   const [y, m, d] = s.slice(0, 10).split('-').map(Number);
   return new Date(y, m - 1, d);
