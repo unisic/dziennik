@@ -699,6 +699,8 @@ main h1:focus {
   main {
     max-width: 1120px;
     padding: 36px 40px 64px;
+    /* A swiped week or month leaves at the page's edge, not across the sidebar. */
+    overflow-x: clip;
   }
 
   main > * {
