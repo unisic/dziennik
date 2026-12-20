@@ -212,9 +212,15 @@ const NEWS = {
   Timetables: plan,
 };
 
+/** A part of an activity entry's detail as it reads: a "2026-11-14" date as the app shows dates. */
+const part = (p) => (p == null ? '' : /^\d{4}-\d{2}-\d{2}$/.test(p) ? fmtDate(p) : String(p));
+
 /**
  * What changed for the student, newest first, as the server collected it from the Librus change feed:
- * [{ key, at, text, page, grade }]. A new or changed grade that still exists comes with its value and subject.
+ * [{ key, at, text, page, grade, detail, changes }]. A new or changed grade that still exists comes with its value and
+ * subject. `detail` is what the entry was right after the change ("Sprawdzian · Fizyka · 18 lis"), and for an edit
+ * whose previous state the server still holds, `changes` lists what the edit changed as [before, after], either one
+ * empty when the part was missing.
  */
 export async function activity(login) {
   const [{ entries }, marks, me] = await Promise.all([
@@ -231,7 +237,11 @@ export async function activity(login) {
     const [text, page] = [words[['Add', 'Edit', 'Delete'].indexOf(e.change)], words[3]];
     // A new message opens itself.
     const one = paid && e.kind === 'Messages' && e.change === 'Add' && /^\d+$/.test(e.resource);
-    return text ? [{ key: `${e.at}/${i}`, at: e.at, text, gone: e.change === 'Delete', page: one ? `${page}/${e.resource}` : page, grade: marks.get(`${e.kind}/${e.resource}`) }] : [];
+    const detail = (e.detail ?? []).map(part).filter(Boolean).join(' · ');
+    const changes = e.was ? (e.detail ?? []).map((p, j) => [part(e.was[j]), part(p)]).filter(([was, now]) => was !== now) : [];
+    return text
+      ? [{ key: `${e.at}/${i}`, at: e.at, text, gone: e.change === 'Delete', page: one ? `${page}/${e.resource}` : page, grade: marks.get(`${e.kind}/${e.resource}`), detail, changes }]
+      : [];
   });
 }
 

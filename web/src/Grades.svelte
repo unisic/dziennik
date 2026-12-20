@@ -1,6 +1,6 @@
 <script>
   import { resource } from './api.svelte.js';
-  import { fmtDate, fmtAverage, worth, gradeTone, paint, stored, choiceOf, FORCED_KEY, PLUS, MINUS, YEAR } from './util.js';
+  import { fmtDate, fmtAverage, worth, gradeTone, paint, stored, choiceOf, FORCED_KEY, PLUS, MINUS, YEAR, glide } from './util.js';
   import { grades, unseenGrades, markGradeSeen } from './data.js';
   import Async from './Async.svelte';
   import Mark from './Mark.svelte';
@@ -190,7 +190,7 @@
     {@const shown = list.filter((s) => s.rows[sem].length || s.final[sem].length || s.rows[0].length || s.final[0].length)}
     {@const all = overall(shown, sem)}
     <div class="toolbar">
-      <div class="segmented" role="group" aria-label={t('Semestr')}>
+      <div class="segmented" role="group" aria-label={t('Semestr')} use:glide={'[aria-pressed="true"]'}><span class="glide" aria-hidden="true"></span>
         <button aria-pressed={sem === 1} onclick={() => (chosen = 1)}>{t('I semestr')}</button>
         <button aria-pressed={sem === 2} onclick={() => (chosen = 2)}>{t('II semestr')}</button>
       </div>

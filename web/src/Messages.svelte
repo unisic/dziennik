@@ -4,7 +4,7 @@
   import { api, put, synergia, resource, byId, message } from './api.svelte.js';
   import { viaWeb, useWeb, folder as webFolder, message as webMessage, fileLink, refreshUnread } from './webmail.js';
   import { hue } from './Lessons.svelte';
-  import { fmtUnix, ago, person, plain, initials, plural, localInput } from './util.js';
+  import { fmtUnix, ago, person, plain, initials, plural, localInput, nameRole, glide } from './util.js';
   import Async from './Async.svelte';
   import Rich from './Rich.svelte';
   import Icon from './Icon.svelte';
@@ -314,7 +314,7 @@
   </Async>
 {:else}
   <div class="toolbar">
-    <div class="segmented" role="group" aria-label={t('Folder')}>
+    <div class="segmented" role="group" aria-label={t('Folder')} use:glide={'[aria-pressed="true"]'}><span class="glide" aria-hidden="true"></span>
       <button aria-pressed={folder === 'in'} onclick={() => (folder = 'in')}>{t('Odebrane')}</button>
       <button aria-pressed={folder === 'out'} onclick={() => (folder = 'out')}>{t('Wysłane')}</button>
       <button aria-pressed={folder === 'scheduled'} onclick={() => (folder = 'scheduled')}>{t('Zaplanowane')}</button>
@@ -338,8 +338,8 @@
                 <a href="#/wiadomosci/zaplanowana/{m.id}" onclick={() => (scheduledToast = '')}>
                   <span class="avatar hue" style:--hue={hue({ Name: who }, false)} aria-hidden="true">{initials(who)}</span>
                   <span class="grow">
-                    <span class="who"><span>{t('Do:')} {who}</span></span>
-                    <small class="subject">{m.subject}</small>
+                    <span class="subject"><span>{m.subject}</span></span>
+                    <small class="who">{t('Do:')} {who}</small>
                   </span>
                   {#if m.error}
                     <time class="sched-err">{t('Błąd wysyłki')}</time>
@@ -377,12 +377,13 @@
         {:else}
           <ul class="card list messages">
             {#each shown as m (m.id)}
+              {@const [name, role] = m.role ? [m.who, m.role.toLowerCase()] : nameRole(m.who)}
               <li class:unread={unread(m)}>
                 <a href="#/wiadomosci/{m.id}">
-                  <span class="avatar hue" style:--hue={hue({ Name: m.who }, false)} aria-hidden="true">{initials(m.who)}</span>
+                  <span class="avatar hue" style:--hue={hue({ Name: name }, false)} aria-hidden="true">{initials(name)}</span>
                   <span class="grow">
-                    <span class="who"><span>{folder === 'out' ? `${t('Do:')} ` : ''}{m.who}</span>{#if m.role}<small class="muted role">{m.role}</small>{/if}</span>
-                    <small class="subject">{m.title}</small>
+                    <span class="subject"><span>{m.title}</span></span>
+                    <small class="who">{folder === 'out' ? `${t('Do:')} ` : ''}{name}{#if role}<span class="role">{' · '}{role}</span>{/if}</small>
                   </span>
                   <time title={fmtUnix(m.date)}>{ago(m.date)}</time>
                 </a>

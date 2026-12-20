@@ -54,6 +54,12 @@ const clickText = (sel, text) =>
   js(`(() => { const el = [...document.querySelectorAll(${JSON.stringify(sel)})].find((e) => e.textContent.trim() === ${JSON.stringify(text)}); if (!el) return false; el.click(); return true; })()`);
 const text = (sel) => js(`[...document.querySelectorAll(${JSON.stringify(sel)})].map((e) => e.innerText.trim())`);
 const log = async () => (await (await fetch(`${base}/__log`)).json());
+// Where a highlight sits against its current item, once its slide is over: [dx, dy, dw, dh], all 0 when it is there.
+const glideOff = (nav, item) => js(`new Promise((done) => setTimeout(() => {
+  const nav = document.querySelector(${JSON.stringify(nav)});
+  const [p, a] = [nav.querySelector('.glide'), nav.querySelector(${JSON.stringify(item)})].map((e) => e.getBoundingClientRect());
+  done([p.left - a.left, p.top - a.top, p.width - a.width, p.height - a.height].map(Math.round));
+}, 500))`);
 const check = (name, ok, detail = '') => console.log(`${ok ? 'PASS' : 'FAIL'} ${name}${detail ? ': ' + JSON.stringify(detail) : ''}`);
 const fill = (pw) =>
   js(`(() => { const [e, p] = document.querySelectorAll('form.login input');
@@ -152,12 +158,12 @@ check('start: the page is named by the app alone', (await js('document.title')) 
 const start = await mainText();
 const weekday = !(await js(`[0,6].includes(new Date().getDay())`));
 const friday = (await js(`new Date().getDay()`)) === 5;
-await until(`document.querySelectorAll('.news a').length === 2`);
+await until(`document.querySelectorAll('.news a').length === 3`);
 const news = await rows('.news a');
 check('start: what is new as links into its pages, nothing at zero, lessons left to the day panel', JSON.stringify(news) === JSON.stringify(['1 nowa wiadomość', '1 nowa ocena']) &&
   (await js(`document.querySelector('.news a').getAttribute('href')`)) === '#/wiadomosci', news);
 const feed = await rows('.panels .feed li');
-check('start: activity shows edits and removals, a changed grade with its value, unknown kinds left out', feed.length === 5 && /^4\+ Zmieniona ocenaMatematyka \d+ min$/.test(feed[0]) && feed[1].startsWith('Nowy wpis we frekwencji ') &&
+check('start: activity shows edits and removals, a changed grade with its value, unknown kinds left out', feed.length === 5 && /^4\+ Zmieniona ocenaMatematyka \d+ min$/.test(feed[0]) && feed[1].startsWith('Nowy wpis we frekwencjiNieobecność · Fizyka · lekcja 2 ') &&
   feed[2].startsWith('Usunięta ocena ') && feed[3].startsWith('Zmiana w planie lekcji ') && feed[4].startsWith('Nowa wiadomość '), feed);
 check('start: unread count on the messages tab', JSON.stringify(await text('nav.tabs a[href="#/wiadomosci"] .badge')) === '["1"]' && (await text('nav.tabs .badge')).length === 1, await text('nav.tabs .badge'));
 const firstH2 = (await text('main section h2'))[0];
@@ -289,7 +295,7 @@ await clickText('.segmented button', 'Tydzień');
 check('plan: the week view is remembered', (await until(`document.querySelectorAll('.week .column').length === 5`)) && (await js(`localStorage.getItem('plan-view')`)) === 'week');
 await go('#/start', loaded);
 // The opened 4+ is no longer counted on Start (the panel refreshes behind the remembered answer).
-check('start: an opened grade is not counted as new any more', await until(`document.querySelectorAll('.news a').length === 1`) &&
+check('start: an opened grade is not counted as new any more', await until(`document.querySelectorAll('.news a').length === 2`) &&
   (await rows('.news a'))[0] === '1 nowa wiadomość', await rows('.news a'));
 const COLUMNS = `document.querySelectorAll('.week .column').length === 5`;
 await go('#/plan', COLUMNS);
@@ -539,30 +545,41 @@ check('homework: mark done', (await log()).includes('POST /api/s/1001u/HomeWorkA
   (await text('main details summary .tag'))[0] === 'wykonane' && !(await js(`!!document.querySelectorAll('main details')[0].querySelector('button.secondary')`)));
 await shot('7-homework');
 
+const tabEnter = await js(`(async () => {
+  document.querySelector('nav.tabs a[href="#/oceny"]').click();
+  await new Promise((r) => setTimeout(r, 50));
+  return document.getAnimations().filter((a) => a.animationName === 'enter').map((a) => a.effect.target.tagName);
+})()`);
+check('tabs: switching a tab eases the new page in, its title too', tabEnter.includes('H1') && tabEnter.length > 1, tabEnter);
+const tabPill = await glideOff('nav.tabs', '[aria-current=page] .tab-icon');
+check('tabs: the highlight slides to the tab picked', JSON.stringify(tabPill) === '[0,0,0,0]' && (await js(`getComputedStyle(document.querySelector('nav.tabs .glide')).transitionProperty`)).includes('transform'), tabPill);
 await go('#/wiadomosci', `document.querySelectorAll('.messages li').length > 0`);
-const inbox = await text('.messages .subject');
+const inbox = await rows('.messages .subject');
 check('messages: a tab of its own, so no way back to the menu', (await text('nav.tabs a[aria-current=page]'))[0]?.endsWith('Wiadomości') && !(await js(`!!document.querySelector('main a.back')`)), await text('nav.tabs a[aria-current=page]'));
 check('messages: inbox, trash excluded', JSON.stringify(inbox) === JSON.stringify(['Wycieczka', 'Stara']), inbox);
-check('messages: unread marked', (await text('.messages li.unread .subject'))[0] === 'Wycieczka');
-check('messages: sender on the first line, time in words with the date behind it', JSON.stringify(await text('.messages .who')) === JSON.stringify(['Anna Nowak', 'Piotr']) &&
-  /godz\.|min|teraz/.test((await text('.messages time'))[0]) && /^\d+ \S+ \d{4}, 08:00$/.test(await js(`document.querySelector('.messages time').title`)), await text('.messages time'));
+check('messages: unread marked', (await rows('.messages li.unread .subject'))[0] === 'Wycieczka');
+check('messages: subject first, the sender under it, time in words with the date behind it', JSON.stringify(await rows('.messages .who')) === JSON.stringify(['Anna Nowak', 'Piotr']) &&
+  (await js(`document.querySelector('.messages .grow').firstElementChild.className`)) === 'subject' &&
+  /godz\.|min|teraz/.test((await rows('.messages time'))[0]) && /^\d+ \S+ \d{4}, 08:00$/.test(await js(`document.querySelector('.messages time').title`)), await rows('.messages time'));
 check('messages: user lookup chunked', (await log()).some((l) => /Messages\/User\/[\d,]+$/.test(l)));
 await shot('8-messages');
 const find = (q) => js(`(() => { const i = document.querySelector('main input.search'); i.value = ${JSON.stringify(q)}; i.dispatchEvent(new Event('input', { bubbles: true })); })()`);
 await find('piotr');
 await sleep(50);
-const found = await text('.messages .subject');
+const found = await rows('.messages .subject');
 await find('nic takiego');
 await sleep(50);
 const none = await mainText();
 await find('');
 await sleep(50);
 check('messages: search by sender or subject, and says when nothing matches', JSON.stringify(found) === JSON.stringify(['Stara']) &&
-  none.includes('Brak wiadomości pasujących do wyszukiwania.') && (await text('.messages .subject')).length === 2, found);
+  none.includes('Brak wiadomości pasujących do wyszukiwania.') && (await rows('.messages .subject')).length === 2, found);
 await clickText('.segmented button', 'Wysłane');
 await sleep(100);
-const sent = await text('.messages li');
+const sent = await rows('.messages li');
 check('messages: sent folder', sent.length === 1 && sent[0].includes('Do: Anna Nowak'), sent);
+const folderGlide = await glideOff('main .segmented', '[aria-pressed=true]');
+check('messages: the folder highlight slides to the one picked', JSON.stringify(folderGlide) === '[0,0,0,0]', folderGlide);
 await clickText('.segmented button', 'Odebrane');
 await js(`document.querySelector('.messages a').click()`);
 await until(`!!document.querySelector('main article')`);
@@ -575,8 +592,8 @@ check('message: markup read as a page shows it', (await js(`document.querySelect
   await js(`document.querySelector('main .rich').textContent`));
 await shot('9-message');
 await clickText('main a', 'Wiadomości');
-await until(`!document.querySelector('nav.tabs .badge')`);
-check('messages: badge cleared after reading', !(await js(`!!document.querySelector('nav.tabs .badge')`)) && !(await js(`!!document.querySelector('.messages li.unread')`)));
+await until(`!document.querySelector('nav.tabs a[href="#/wiadomosci"] .badge')`);
+check('messages: badge cleared after reading', !(await js(`!!document.querySelector('nav.tabs a[href="#/wiadomosci"] .badge')`)) && !(await js(`!!document.querySelector('.messages li.unread')`)));
 
 const setField = (sel, v) => js(`(() => { const el = document.querySelector(${JSON.stringify(sel)}); el.value = ${JSON.stringify(v)}; el.dispatchEvent(new Event('input', { bubbles: true })); })()`);
 const submit = () => js(`document.querySelector('form.compose').requestSubmit()`);
@@ -597,6 +614,7 @@ await js(`document.querySelector('.receivers .check input').click()`);
 await setField('.receivers input[type=search]', '');
 await sleep(100);
 await js(`document.querySelector('.receivers details .check input').click()`);
+check('compose: picked pills visible, not taken for a highlight', (await js(`[...document.querySelectorAll('.picked .pill')].every((e) => getComputedStyle(e).opacity === '1' && getComputedStyle(e).position !== 'absolute')`)));
 check('compose: picked shown as removable pills', JSON.stringify(await text('.picked .pill')) === JSON.stringify(['Piotr Zielinski', 'Anna Nowak']), await text('.picked .pill'));
 await submit();
 await until(`!!document.querySelector('main [role=alert]')`);
@@ -652,7 +670,9 @@ await until(`(document.querySelector('.toast')?.textContent ?? '') === 'Zmienion
 check('scheduled: reschedule sends PUT and confirms', (await log()).some((l) => l.startsWith('PUT /api/scheduled/1001u/1 ')));
 await js(`document.querySelector('a.back').click()`);
 await until(`location.hash === '#/wiadomosci' && document.body.textContent.includes('Zaplanowana')`);
-check('scheduled: listed in the Scheduled folder', (await mainText()).includes('Do: Anna Nowak') && (await mainText()).includes('Zaplanowana'));
+// textContent: a row not painted yet (content-visibility) has no innerText.
+const scheduledRows = (await rows('.messages li')).join(' ');
+check('scheduled: listed in the Scheduled folder', scheduledRows.includes('Do: Anna Nowak') && scheduledRows.includes('Zaplanowana'), scheduledRows);
 await js(`document.querySelector('a[href="#/wiadomosci/zaplanowana/1"]').click()`);
 await until(`location.hash === '#/wiadomosci/zaplanowana/1' && !!document.querySelector('.scheduled-actions')`);
 await clickText('.scheduled-actions button', 'Anuluj wysłanie');
@@ -679,8 +699,8 @@ await sleep(300);
 const declined = /^Oznaczyć wszystkie nieprzeczytane wiadomości \(\d+\) jako przeczytane\?/.test(dialog.text) && (await js(`!!document.querySelector('.messages li.unread')`)) && (await fetched(asked)) === 0;
 dialog.accept = true;
 await clickText('main button', 'Oznacz jako przeczytane');
-await until(`!document.querySelector('.messages li.unread') && !document.querySelector('nav.tabs .badge')`);
-check('messages: mark all read, once confirmed', declined && (await fetched(asked)) > 0 && !(await js(`!!document.querySelector('.messages li.unread')`)) && !(await js(`!!document.querySelector('nav.tabs .badge')`)) &&
+await until(`!document.querySelector('.messages li.unread') && !document.querySelector('nav.tabs a[href="#/wiadomosci"] .badge')`);
+check('messages: mark all read, once confirmed', declined && (await fetched(asked)) > 0 && !(await js(`!!document.querySelector('.messages li.unread')`)) && !(await js(`!!document.querySelector('nav.tabs a[href="#/wiadomosci"] .badge')`)) &&
   !(await js(`[...document.querySelectorAll('main button')].some((b) => b.textContent.includes('Oznacz jako przeczytane'))`)));
 
 await go('#/ogloszenia', `document.querySelectorAll('main details').length === 2`);
@@ -712,14 +732,19 @@ await fetch(`${base}/__up`);
 await clickText('main button', 'Spróbuj ponownie');
 check('down: trying again once Librus is back clears the note', await until(`!document.querySelector('main .note-line') && document.querySelectorAll('main details').length === 2`), await mainText());
 
-await go('#/aktywnosc', `document.querySelectorAll('main .feed li').length === 6`);
+await go('#/aktywnosc', `document.querySelectorAll('main .feed li').length === 7`);
 check('activity: the whole list on its own page, each entry leading to its view', (await text('h1.title'))[0] === 'Aktywność' &&
-  JSON.stringify(await js(`[...document.querySelectorAll('main .feed a')].map((a) => a.getAttribute('href'))`)) === JSON.stringify(['#/oceny', '#/frekwencja', '#/oceny', '#/plan', '#/wiadomosci/11', '#/uwagi']) &&
+  JSON.stringify(await js(`[...document.querySelectorAll('main .feed a')].map((a) => a.getAttribute('href'))`)) === JSON.stringify(['#/oceny', '#/frekwencja', '#/oceny', '#/plan', '#/wiadomosci/11', '#/uwagi', '#/terminarz']) &&
   (await log()).filter((l) => l === 'GET /api/activity/1001u').length >= 2);
 // The sidebar is in the page (hidden on a phone) and names each view with its icon.
 const feedIcons = await js(`[...document.querySelectorAll('main .feed a:has(.tile)')].map((a) => a.querySelector('.tile svg').innerHTML === document.querySelector('.side a[href="#/' + a.getAttribute('href').split('/')[1] + '"] svg')?.innerHTML)`);
-check('activity: an entry without a grade shows the icon of its view, a removal struck through', JSON.stringify(feedIcons) === JSON.stringify([true, false, true, true, true]) &&
+check('activity: an entry without a grade shows the icon of its view, a removal struck through', JSON.stringify(feedIcons) === JSON.stringify([true, false, true, true, true, true]) &&
   (await js(`(() => { const a = document.querySelectorAll('main .feed a:has(.tile)')[1]; return a.textContent.includes('Usunięta') && a.querySelector('.tile svg').innerHTML.startsWith(document.querySelector('.side a[href="#/oceny"] svg').innerHTML); })()`)), feedIcons);
+const term = await js(`[...document.querySelectorAll('main .feed li:last-child small')].map((s) => [s.querySelector('del')?.textContent, s.textContent])`);
+check('activity: an edit lists what it changed, the part before struck out', term.length === 2 && term[1][0] === 'Dział 2' && term[1][1] === 'Dział 2 → Dział 3' &&
+  /^\d+ \p{L}+ → \d+ \p{L}+$/u.test(term[0][1]), term);
+const absence = await js(`[...document.querySelectorAll('main .feed li:nth-child(2) small')].map((s) => s.textContent)`);
+check('activity: a new entry shows what it is', JSON.stringify(absence) === JSON.stringify(['Nieobecność · Fizyka · lekcja 2']), absence);
 await shot('23-activity');
 
 await go('#/tematy', `document.querySelectorAll('main section').length > 0`);
@@ -942,7 +967,7 @@ const scheme = `getComputedStyle(document.documentElement).colorScheme`;
 await go('#/ustawienia', `${choice('theme', 'Systemowy')}?.getAttribute('aria-pressed') === 'true'`);
 const themes = { system: await js(bg) };
 await js(`${choice('theme', 'Ciemny')}.click()`);
-themes.dark = [await js(bg), await js(scheme), await js(`document.querySelector('meta[name=theme-color][content="#0d0e10"]').media`)];
+themes.dark = [await js(bg), await js(scheme), await js(`document.querySelector('meta[name=theme-color][content="#141414"]').media`)];
 await js(`(() => { window.stale = true; location.reload(); })()`);
 await until(`!window.stale && ${choice('theme', 'Ciemny')}?.getAttribute('aria-pressed') === 'true'`, 8000);
 themes.loaded = [await js(bg), await js(scheme)];
@@ -954,7 +979,7 @@ themes.followed = [await js(bg), await js(`localStorage.getItem('theme')`)];
 await send('Emulation.setEmulatedMedia', { features: [] });
 themes.back = await js(bg);
 check('settings: a picked theme holds against the system and after a load, then the system is followed again', JSON.stringify(themes) === JSON.stringify({
-  system: '#f2f4f7', dark: ['#0d0e10', 'dark', 'all'], loaded: ['#0d0e10', 'dark'], light: ['#f2f4f7', 'light'], followed: ['#0d0e10', null], back: '#f2f4f7' }), themes);
+  system: 'oklch(100% 0 0)', dark: ['oklch(19% 0 0)', 'dark', 'all'], loaded: ['oklch(19% 0 0)', 'dark'], light: ['oklch(100% 0 0)', 'light'], followed: ['oklch(19% 0 0)', null], back: 'oklch(100% 0 0)' }), themes);
 
 // A language picked in Settings loads the page again in it, title and headings included, until Polish is picked back.
 const speak = async (name, code) => {
@@ -1018,13 +1043,13 @@ check('premium: a refused paid module is explained once Librus confirms there is
 // Messages of that account come from the Synergia website instead.
 check('webmail: unread badge read from the website', (await text('nav.tabs .badge'))[0] === '1', await text('nav.tabs .badge'));
 await go('#/wiadomosci', `document.querySelectorAll('.messages li').length === 2`);
-const webInbox = await js(`[...document.querySelectorAll('.messages li')].map((li) => [li.querySelector('.who > span').textContent, li.querySelector('.role')?.textContent, li.querySelector('.subject').textContent, li.querySelector('time').title])`);
-check('webmail: received folder, unread one marked', JSON.stringify(webInbox) === JSON.stringify([['Nowak Anna', 'Nauczyciel', 'Zebranie', '9 lis 2026, 08:15'], ['Zieliński Piotr', null, 'Regulamin', '2 lis 2026, 10:00']]) &&
-  JSON.stringify(await text('.messages li.unread .subject')) === JSON.stringify(['Zebranie']), webInbox);
+const webInbox = await js(`[...document.querySelectorAll('.messages li')].map((li) => [li.querySelector('.who').textContent, li.querySelector('.subject').textContent, li.querySelector('time').title])`);
+check('webmail: received folder, unread one marked, a name printed twice shown once', JSON.stringify(webInbox) === JSON.stringify([['Nowak Anna · nauczyciel', 'Zebranie', '9 lis 2026, 08:15'], ['Zieliński Piotr', 'Regulamin', '2 lis 2026, 10:00']]) &&
+  JSON.stringify(await rows('.messages li.unread .subject')) === JSON.stringify(['Zebranie']), webInbox);
 check('webmail: writing is offered like on any account', await js(`[...document.querySelectorAll('main a')].some((a) => a.textContent.trim() === 'Napisz')`));
 await clickText('.segmented button', 'Wysłane');
 await until(`document.querySelectorAll('.messages li').length === 1`);
-check('webmail: sent folder loaded on demand', (await rows('.messages li'))[0]?.startsWith('NA Do: Nowak AnnaNauczyciel Pytanie o wycieczkę ') && (await js(`document.querySelector('.messages time').title`)) === '3 lis 2026, 17:30' && (await log()).filter((l) => l === 'GET /api/w/2002u/wiadomosci/6').length === 1, await rows('.messages li'));
+check('webmail: sent folder loaded on demand', (await rows('.messages li'))[0]?.startsWith('NA Pytanie o wycieczkę Do: Nowak Anna · nauczyciel ') && (await js(`document.querySelector('.messages time').title`)) === '3 lis 2026, 17:30' && (await log()).filter((l) => l === 'GET /api/w/2002u/wiadomosci/6').length === 1, await rows('.messages li'));
 await js(`document.querySelector('.messages a').click()`);
 await until(`!!document.querySelector('main article')`);
 check('webmail: sent message lists its recipients', (await mainText()).includes('Do: Nowak Anna') && !(await mainText()).includes('Od:') && (await mainText()).includes('Czy wycieczka jest aktualna?'), await mainText());
@@ -1179,6 +1204,8 @@ if (weekday) {
 await clickText('.side .nav-row .grow', 'Oceny');
 await until(`document.querySelector('h1.title')?.textContent === 'Oceny' && ${loaded}`);
 check('desktop: the sidebar navigates and marks the place', (await text('.side .nav-row[aria-current=page]'))[0] === 'Oceny');
+const sidePill = await glideOff('.side nav', '.nav-row[aria-current=page]');
+check('desktop: the highlight slides to the place picked', JSON.stringify(sidePill) === '[0,0,0,0]', sidePill);
 await shot('21-desktop-grades');
 await js(`document.querySelector('.sheet h2').textContent = 'administrowanie systemami operacyjnymi'; document.querySelector('.sheet .chip').click()`);
 await until(`!!document.querySelector('.sheet .detail')`);

@@ -1,7 +1,7 @@
 <script>
   import { synergia, lookup, resource, byId, prefill } from './api.svelte.js';
   import { schoolPlan } from './data.js';
-  import { fmtDate, fmtDay, fmtPercent, choiceOf, ATTENDANCE, parse, today, shift, plural } from './util.js';
+  import { fmtDate, fmtDay, fmtPercent, choiceOf, ATTENDANCE, parse, today, shift, plural, glide } from './util.js';
   import Async from './Async.svelte';
   import Icon from './Icon.svelte';
   import { swipe } from './swipe.js';
@@ -325,7 +325,7 @@
         <h2>{t('Wpisy')}</h2>
         {#if d.kinds.filter((k) => k.n).length > 1}
           <!-- No counts (the summary above has them); words shortened on a phone and a tablet, so the usual kinds fit one row. -->
-          <div class="segmented filter" role="group" aria-label={t('Rodzaj wpisu')}>
+          <div class="segmented filter" role="group" aria-label={t('Rodzaj wpisu')} use:glide={'[aria-pressed="true"]'}><span class="glide" aria-hidden="true"></span>
             <button aria-pressed={only === null} onclick={() => (only = null)}>{t('Wszystkie')}</button>
             {#each d.kinds.filter((k) => k.n) as k (k.std)}
               <button aria-pressed={only === k.std} aria-label={k.word ? `${k.word}, ${k.label}` : undefined} title={k.label} onclick={() => (only = k.std)}

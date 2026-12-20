@@ -354,16 +354,27 @@ async fn feeds(State(app): Shared, headers: HeaderMap) -> Result<Json<Value>, Ap
     Ok(Json(json!({ "feeds": feeds, "devices": devices })))
 }
 
-/// What changed for one of the caller's students, newest first, as the change feed reported it.
+/// What changed for one of the caller's students, newest first, as the change feed reported it. `detail` is what the
+/// entry was right after the change (`watch::Detail` parts, null where unknown); an edit carries in `was` the detail of
+/// the same entry's previous change still on the list, so the app can show what the edit changed.
 async fn activity(State(app): Shared, headers: HeaderMap, Path(login): Path<String>) -> Result<Json<Value>, ApiError> {
     let email = app.user(&headers)?;
-    let entries: Vec<Value> = app
-        .store
-        .activity(&email, &login)
-        .map_err(db_err)?
+    let list = app.store.activity(&email, &login).map_err(db_err)?;
+    let mut last: HashMap<(String, String), Value> = HashMap::new();
+    let mut entries: Vec<Value> = list
         .into_iter()
-        .map(|(at, kind, change, resource)| json!({ "at": at, "kind": kind, "change": change, "resource": resource }))
+        .rev()
+        .map(|(at, kind, change, resource, detail)| {
+            let detail: Value = serde_json::from_str(&detail).unwrap_or(Value::Null);
+            let key = (kind.clone(), resource.clone());
+            let was = if change == "Edit" { last.get(&key).cloned() } else { None };
+            if !detail.is_null() {
+                last.insert(key, detail.clone());
+            }
+            json!({ "at": at, "kind": kind, "change": change, "resource": resource, "detail": detail, "was": was })
+        })
         .collect();
+    entries.reverse();
     Ok(Json(json!({ "entries": entries })))
 }
 
@@ -1064,6 +1075,17 @@ mod tests {
         ] {
             assert_eq!(ask(Method::POST, path, "0000", Some(body)).await, refused(401, "unauthorized"), "{path}");
         }
+
+        // An edit carries what the same entry was at its previous change; another entry's change does not count.
+        let term = |date: &str| format!(r#"["Sprawdzian","Fizyka","{date}",null,"Dział 3"]"#);
+        app.store.add_activity("user@x.pl", "1u", &[("HomeWorks", "Add", "4", term("2026-11-14")), ("HomeWorks", "Add", "5", term("2026-11-20"))]).unwrap();
+        app.store.add_activity("user@x.pl", "1u", &[("HomeWorks", "Edit", "4", term("2026-11-18")), ("HomeWorks", "Edit", "6", term("2026-11-19"))]).unwrap();
+        let res = http.get(format!("{base}/api/activity/1u")).header(header::COOKIE, format!("sid={user}")).send().await.unwrap();
+        let entries = res.json::<Value>().await.unwrap()["entries"].clone();
+        let parts = |s: String| serde_json::from_str::<Value>(&s).unwrap();
+        assert_eq!(entries[0]["was"], Value::Null, "nothing known before entry 6");
+        assert_eq!((entries[1]["detail"].clone(), entries[1]["was"].clone()), (parts(term("2026-11-18")), parts(term("2026-11-14"))));
+        assert_eq!(entries[3]["was"], Value::Null, "a new entry has nothing before it");
 
         assert_eq!(ask(Method::DELETE, "/api/me", "0000", None).await, refused(401, "unauthorized"));
         // The privacy notice and the build's state are read before signing in.

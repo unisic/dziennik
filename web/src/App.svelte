@@ -2,7 +2,7 @@
   import { api, post, session, net, clock, lookup, clearApiCache, inbox, update, drafts, DEMO } from './api.svelte.js';
   import { tick } from 'svelte';
   import { refreshUnread } from './webmail.js';
-  import { initials, fmtUnix, alias, mail, schoolYear, holidays, parse } from './util.js';
+  import { initials, fmtUnix, alias, mail, schoolYear, holidays, parse, glide } from './util.js';
   import { t, locale } from './i18n.js';
   import Icon from './Icon.svelte';
   import Login from './Login.svelte';
@@ -239,7 +239,8 @@
           <span class="nav-row account">{mail(session.me.email)}</span>
         {/each}
       </div>
-      <nav aria-label={t('Sekcje')}>
+      <nav aria-label={t('Sekcje')} use:glide>
+        <span class="glide" aria-hidden="true"></span>
         {#each Object.keys(PAGES).filter((p) => visible(p) && p !== 'ustawienia') as p (p)}
           {#if p === 'powiadomienia'}<p class="group">{t('Konto')}</p>{/if}
           <a class="nav-row" href="#/{p}" aria-current={route.page === p ? 'page' : undefined}>
@@ -309,7 +310,10 @@
         {/if}
         <!-- A message and the form name themselves, under their own way back. -->
         {#if route.page !== 'start' && !(route.page === 'wiadomosci' && route.arg)}
-          <h1 class="title" tabindex="-1">{route.page === 'wiecej' ? t('Więcej') : PAGES[route.page].label}</h1>
+          <!-- Keyed so a new page's title eases in with the rest of it. -->
+          {#key route.page}
+            <h1 class="title" tabindex="-1">{route.page === 'wiecej' ? t('Więcej') : PAGES[route.page].label}</h1>
+          {/key}
         {/if}
         {#if route.page === 'wiecej'}
           <!-- The student's pages, then the account's, as in the sidebar. -->
@@ -336,7 +340,7 @@
         {:else if route.page === 'ustawienia'}
           <Settings {logout} issues={ISSUES} login={accounts.length ? login : null} />
         {:else if PAGES[route.page].global}
-          <View />
+          <View arg={route.arg} />
         {:else if !accounts.length}
           <p class="center muted">{t('Do konta LIBRUS nie jest podpięte żadne konto ucznia.')}</p>
         {:else if login}
@@ -347,7 +351,8 @@
       </main>
     </div>
 
-    <nav class="tabs" aria-label={t('Sekcje')}>
+    <nav class="tabs" aria-label={t('Sekcje')} use:glide>
+      <span class="glide" aria-hidden="true"></span>
       {#each [...TABS, 'wiecej'] as p (p)}
         {@const current = p === 'wiecej' ? !TABS.includes(route.page) : route.page === p}
         <a href="#/{p}" aria-current={current ? 'page' : undefined}>

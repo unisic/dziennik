@@ -1,7 +1,7 @@
 <script>
   import { resource } from './api.svelte.js';
   import Icon from './Icon.svelte';
-  import { today, mondayOf, shift, fmtDay, parse, room, choiceOf, PLAN } from './util.js';
+  import { today, mondayOf, shift, fmtDay, parse, room, choiceOf, PLAN, glide } from './util.js';
   import { week as loadWeek, upcomingDay, monthEvents } from './data.js';
   import { swipe } from './swipe.js';
   import Async from './Async.svelte';
@@ -128,7 +128,7 @@
 </script>
 
 <div class="toolbar">
-  <div class="segmented" role="group" aria-label={t('Widok planu')}>
+  <div class="segmented" role="group" aria-label={t('Widok planu')} use:glide={'[aria-pressed="true"]'}><span class="glide" aria-hidden="true"></span>
     <button aria-pressed={view === 'day'} onclick={() => show('day')}>{t('Dzień')}</button>
     <button aria-pressed={view === 'week'} onclick={() => show('week')}>{t('Tydzień')}</button>
   </div>

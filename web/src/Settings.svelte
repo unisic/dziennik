@@ -1,7 +1,7 @@
 <script>
   import { api, session, message, clearApiCache, lookup, resource, byId } from './api.svelte.js';
   import { disable as disablePush } from './push.js';
-  import { stored, choiceOf, applyTheme, short, mail, FORCED_KEY, SHORT_KEY, TOUR_KEY, PLUS, MINUS, YEAR, PLAN, THEME, TONES, ATTENDANCE, GRADES, HUE_KEY, HUES } from './util.js';
+  import { stored, choiceOf, applyTheme, short, mail, FORCED_KEY, SHORT_KEY, TOUR_KEY, PLUS, MINUS, YEAR, PLAN, THEME, TONES, ATTENDANCE, GRADES, HUE_KEY, HUES, glide } from './util.js';
   import { hue } from './Lessons.svelte';
   import Async from './Async.svelte';
   import Icon from './Icon.svelte';
@@ -104,13 +104,13 @@
   <h3 class="section" id="lang">{t('Język')}</h3>
   <Lang aria-labelledby="lang" />
   <h3 class="section" id="theme">{t('Motyw')}</h3>
-  <div class="segmented filter" role="group" aria-labelledby="theme">
+  <div class="segmented filter" role="group" aria-labelledby="theme" use:glide={'[aria-pressed="true"]'}><span class="glide" aria-hidden="true"></span>
     {#each [['', t('Systemowy')], ['light', t('Jasny')], ['dark', t('Ciemny')]] as [v, label] (v)}
       <button aria-pressed={theme === v} onclick={() => pick(THEME, v) && applyTheme((theme = v))}>{label}</button>
     {/each}
   </div>
   <h3 class="section" id="plan">{t('Plan lekcji')}</h3>
-  <div class="segmented filter" role="group" aria-labelledby="plan">
+  <div class="segmented filter" role="group" aria-labelledby="plan" use:glide={'[aria-pressed="true"]'}><span class="glide" aria-hidden="true"></span>
     {#each [['', t('Automatycznie')], ['day', t('Dzień')], ['week', t('Tydzień')]] as [v, label] (v)}
       <button aria-pressed={plan === v} onclick={() => pick(PLAN, v) && (plan = v)}>{label}</button>
     {/each}
@@ -196,19 +196,19 @@
     {t('Dla szkoły, która wymaga średniej, a\u00a0oceny wpisuje jako opisowe albo w\u00a0kategoriach nieliczonych do średniej, więc Librus żadnej nie podaje. Aplikacja liczy wtedy sama: każda ocena 1–6 z\u00a0wagą swojej kategorii albo raz, a\u00a0gdy wszystkie wagi przedmiotu to 0, każda raz. Przedmiot oceniany punktami dostaje procent zdobytych punktów, a\u00a0oceniany w\u00a0procentach ich średnią z\u00a0wagami.')}
   </p>
   <h3 class="section" id="plus">{t('Plus przy ocenie')}</h3>
-  <div class="segmented filter" role="group" aria-labelledby="plus">
+  <div class="segmented filter" role="group" aria-labelledby="plus" use:glide={'[aria-pressed="true"]'}><span class="glide" aria-hidden="true"></span>
     {#each PLUS.options as v (v)}
       <button aria-pressed={plus === v} onclick={() => pick(PLUS, v) && (plus = v)}>{v === '0' ? t('nic') : `+${comma(v)}`}</button>
     {/each}
   </div>
   <h3 class="section" id="minus">{t('Minus przy ocenie')}</h3>
-  <div class="segmented filter" role="group" aria-labelledby="minus">
+  <div class="segmented filter" role="group" aria-labelledby="minus" use:glide={'[aria-pressed="true"]'}><span class="glide" aria-hidden="true"></span>
     {#each MINUS.options as v (v)}
       <button aria-pressed={minus === v} onclick={() => pick(MINUS, v) && (minus = v)}>{v === '0' ? t('nic') : `−${comma(v)}`}</button>
     {/each}
   </div>
   <h3 class="section" id="year">{t('Średnia roczna')}</h3>
-  <div class="segmented" role="group" aria-labelledby="year">
+  <div class="segmented" role="group" aria-labelledby="year" use:glide={'[aria-pressed="true"]'}><span class="glide" aria-hidden="true"></span>
     {#each [['all', t('Wszystkie oceny roku')], ['halves', t('Średnia obu semestrów')]] as [v, label] (v)}
       <button aria-pressed={year === v} onclick={() => pick(YEAR, v) && (year = v)}>{label}</button>
     {/each}

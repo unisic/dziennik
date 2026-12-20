@@ -25,6 +25,9 @@ const MAX_LOOKUP: usize = 100;
 const MAX_LINES: usize = 5;
 /// Characters of one line, the cut included.
 const MAX_LINE: usize = 100;
+/// Characters of one part the activity list keeps of an entry (`Detail`), the cut included: a remark or a calendar
+/// entry reads whole up to here. With at most five parts this keeps a detail below `store::DETAIL_MAX_BYTES`.
+const MAX_PART: usize = 200;
 const MAX_BODY: usize = 1024 * 1024;
 /// Standard attendance type "present". School-defined types point at a standard one through StandardType.
 const PRESENT: &str = "100";
@@ -102,6 +105,13 @@ impl Change {
     }
 }
 
+/// What one entry is now: the `line` a message says ("Nowa ocena: 5 · Matematyka", Polish, "dziś" for today) and
+/// the `parts` the activity list keeps, dates as "2026-11-14", so the list can set an edit against what came before.
+struct Detail {
+    line: String,
+    parts: Vec<Option<String>>,
+}
+
 /// Librus sends ids as numbers or strings; they end up in URLs, so anything else is refused.
 pub fn id(v: &Value) -> Option<String> {
     let s = match v {
@@ -129,7 +139,7 @@ fn changes(body: &Value) -> Vec<Change> {
 /// A line of `details` for each entry that has one ("Nowa ocena: 5 · Matematyka"), at most `MAX_LINES`, then
 /// "Nowe: oceny (2), frekwencja. Zmienione: oceny." for the rest, and the page of the first entry, leaving out the
 /// pages in `off`. None when nothing is news.
-fn summary(changes: &[Change], absences: &HashSet<String>, details: &HashMap<String, String>, off: &str) -> Option<(String, &'static str)> {
+fn summary(changes: &[Change], absences: &HashSet<String>, details: &HashMap<String, Detail>, off: &str) -> Option<(String, &'static str)> {
     let mut page = None;
     let mut lines: Vec<&str> = Vec::new();
     // By entry, not by text: two equal grades of one day are two lines; an entry added and changed at once is one.
@@ -141,7 +151,7 @@ fn summary(changes: &[Change], absences: &HashSet<String>, details: &HashMap<Str
             let Some(&(_, label, to)) = KINDS.iter().find(|k| k.0 == c.kind && wants(off, k.2)) else { continue };
             page.get_or_insert(to);
             let key = c.resource.as_ref().map(|r| format!("{}/{r}", c.kind));
-            if let Some((key, line)) = key.and_then(|k| details.get(&k).map(|l| (k, l))) {
+            if let Some((key, line)) = key.and_then(|k| details.get(&k).map(|d| (k, d.line.as_str()))) {
                 if described.insert(key) {
                     lines.push(line);
                 }
@@ -246,10 +256,16 @@ fn names(v: &Value, many: &str) -> HashMap<String, String> {
     items(v, many, "").into_iter().filter_map(|x| Some((id(&x["Id"])?, text(&x["Name"]).or_else(|| text(&x["CategoryName"]))?))).collect()
 }
 
-/// "14.11" of "2026-11-14 08:00:00", "dziś" for `today`; None for what is not a date.
-fn day(v: &Value, today: &str) -> Option<String> {
+/// "2026-11-14" of "2026-11-14 08:00:00"; None for what is not a date.
+fn date(v: &Value) -> Option<String> {
     let s = v.as_str()?.get(..10)?;
     breaks::parse(s)?;
+    Some(s.to_string())
+}
+
+/// "14.11" of "2026-11-14 08:00:00", "dziś" for `today`; None for what is not a date.
+fn day(v: &Value, today: &str) -> Option<String> {
+    let s = date(v)?;
     Some(if s == today { "dziś".to_string() } else { format!("{}.{}", &s[8..10], &s[5..7]) })
 }
 
@@ -259,33 +275,26 @@ fn line(lead: &str, parts: &[Option<String>]) -> Option<String> {
     if parts.is_empty() {
         return None;
     }
-    let s = format!("{lead}: {}", parts.join(" · "));
-    if s.chars().count() <= MAX_LINE {
-        return Some(s);
-    }
-    Some(format!("{}…", s.chars().take(MAX_LINE - 1).collect::<String>().trim_end()))
+    Some(cut(&format!("{lead}: {}", parts.join(" · ")), MAX_LINE))
 }
 
-/// One line about each new or changed entry, by "kind/id", for the kinds an awake device is told of: the grade with
-/// its subject and category, the kind of absence with the lesson, the remark, the announcement, the calendar entry,
-/// the homework, the sender and subject of a message. Read now and sent, never stored. Whatever does not answer leaves
+/// `s` in at most `max` characters, the cut marked with "…".
+fn cut(s: &str, max: usize) -> String {
+    if s.chars().count() <= max {
+        return s.to_string();
+    }
+    format!("{}…", s.chars().take(max - 1).collect::<String>().trim_end())
+}
+
+/// What each new or changed entry is, by "kind/id": the line a message says and the parts the activity list keeps
+/// (`Detail`). The grade with its subject and category, the kind of absence with the lesson, the remark, the
+/// announcement, the calendar entry, the homework, the sender and subject of a message. Whatever does not answer leaves
 /// its entries to the plain summary. A message is found in the list, never opened: opening one marks it read.
-async fn details(
-    app: &App,
-    email: &str,
-    login: &str,
-    changes: &[Change],
-    absent: &HashMap<String, (Value, String)>,
-    awake: &[&Subscription],
-) -> HashMap<String, String> {
+async fn details(app: &App, email: &str, login: &str, changes: &[Change], absent: &HashMap<String, (Value, String)>) -> HashMap<String, Detail> {
     let ask = |path: String| async move { get(app, email, login, &path).await.unwrap_or_default() };
     let today = breaks::iso(breaks::local(breaks::unix_now()).0);
-    // The new and changed entries of a kind someone awake is told of, as (id, Add or Edit), in the feed's order.
+    // The new and changed entries of a kind, as (id, Add or Edit), in the feed's order.
     let of = |kind: &str| -> Vec<(&str, &str)> {
-        let group = KINDS.iter().find(|k| k.0 == kind).map_or("", |k| k.2);
-        if !awake.iter().any(|d| wants(&d.off, group)) {
-            return Vec::new();
-        }
         let mut out: Vec<(&str, &str)> = Vec::new();
         for c in changes.iter().filter(|c| c.kind == kind && c.how != "Delete") {
             if let Some(r) = c.resource.as_deref().filter(|r| !out.iter().any(|x| x.0 == *r) && (kind != "Attendances" || absent.contains_key(*r))) {
@@ -297,9 +306,10 @@ async fn details(
     };
     let lead = |how: &str, add: &str, edit: &str| if how == "Add" { add.to_string() } else { edit.to_string() };
     let mut out = HashMap::new();
-    let mut put = |kind: &str, id: &str, line: Option<String>| {
+    let mut put = |kind: &str, id: &str, line: Option<String>, parts: Vec<Option<String>>| {
         if let Some(l) = line {
-            out.insert(format!("{kind}/{id}"), l);
+            let parts = parts.into_iter().map(|p| p.map(|p| cut(&p, MAX_PART))).collect();
+            out.insert(format!("{kind}/{id}"), Detail { line: l, parts });
         }
     };
 
@@ -321,7 +331,8 @@ async fn details(
                 value = value.map(|v| cat.and_then(|c| text(&c["ValueTo"])).map_or_else(|| format!("{v} pkt"), |max| format!("{v}/{max}")));
             }
             let category = cat.and_then(|c| text(&c["Name"]).or_else(|| text(&c["CategoryName"])));
-            put(kind, gid, line(&lead(how, "Nowa ocena", "Zmieniona ocena"), &[value, subject(&g["Subject"]["Id"]), category]));
+            let parts = vec![value, subject(&g["Subject"]["Id"]), category];
+            put(kind, gid, line(&lead(how, "Nowa ocena", "Zmieniona ocena"), &parts), parts);
         }
     }
 
@@ -333,11 +344,11 @@ async fn details(
             let name = (!name.is_empty()).then(|| name.clone());
             let lesson = id(&a["Lesson"]["Id"]).and_then(|l| lessons.get(&l)).and_then(subject);
             let no = text(&a["LessonNo"]).map(|n| format!("lekcja {n}"));
-            let l = match (how, name) {
-                ("Add", Some(name)) => line(&name, &[lesson, no, day(&a["Date"], &today)]),
-                (_, name) => line("Zmiana we frekwencji", &[name, lesson, no, day(&a["Date"], &today)]),
+            let l = match (how, &name) {
+                ("Add", Some(name)) => line(name, &[lesson.clone(), no.clone(), day(&a["Date"], &today)]),
+                (_, name) => line("Zmiana we frekwencji", &[name.clone(), lesson.clone(), no.clone(), day(&a["Date"], &today)]),
             };
-            put("Attendances", aid, l);
+            put("Attendances", aid, l, vec![name, lesson, no, date(&a["Date"])]);
         }
     }
 
@@ -348,7 +359,8 @@ async fn details(
         for n in items(&list, "Notes", "Note") {
             let Some((nid, how)) = id(&n["Id"]).and_then(|i| notes.iter().find(|w| w.0 == i)).copied() else { continue };
             let category = id(&n["Category"]["Id"]).and_then(|c| cats.get(&c).cloned());
-            put("Notes", nid, line(&lead(how, "Nowa uwaga", "Zmieniona uwaga"), &[category, text(&n["Text"])]));
+            let parts = vec![category, text(&n["Text"])];
+            put("Notes", nid, line(&lead(how, "Nowa uwaga", "Zmieniona uwaga"), &parts), parts);
         }
     }
 
@@ -356,7 +368,8 @@ async fn details(
     if !notices.is_empty() {
         for n in items(&ask("SchoolNotices".into()).await, "SchoolNotices", "SchoolNotice") {
             let Some((nid, how)) = id(&n["Id"]).and_then(|i| notices.iter().find(|w| w.0 == i)).copied() else { continue };
-            put("SchoolNotices", nid, line(&lead(how, "Nowe ogłoszenie", "Zmienione ogłoszenie"), &[text(&n["Subject"])]));
+            let parts = vec![text(&n["Subject"])];
+            put("SchoolNotices", nid, line(&lead(how, "Nowe ogłoszenie", "Zmienione ogłoszenie"), &parts), parts);
         }
     }
 
@@ -367,8 +380,12 @@ async fn details(
         for h in items(&list, "HomeWorks", "HomeWork") {
             let Some((hid, how)) = id(&h["Id"]).and_then(|i| calendar.iter().find(|w| w.0 == i)).copied() else { continue };
             let category = id(&h["Category"]["Id"]).and_then(|c| cats.get(&c).cloned());
-            let parts = [category, subject(&h["Subject"]["Id"]), day(&h["Date"], &today), text(&h["Content"])];
-            put("HomeWorks", hid, line(&lead(how, "Nowy termin", "Zmieniony termin"), &parts));
+            let (subject, content) = (subject(&h["Subject"]["Id"]), text(&h["Content"]));
+            let told = [category.clone(), subject.clone(), day(&h["Date"], &today), content.clone()];
+            // The lesson and the hours too: a term moved to another lesson of the same day is a change worth seeing.
+            let hours = [text(&h["TimeFrom"]), text(&h["TimeTo"])].into_iter().flatten().map(|t| t.chars().take(5).collect::<String>()).collect::<Vec<_>>();
+            let at = text(&h["LessonNo"]).map(|n| format!("lekcja {n}")).or_else(|| (!hours.is_empty()).then(|| hours.join("–")));
+            put("HomeWorks", hid, line(&lead(how, "Nowy termin", "Zmieniony termin"), &told), vec![category, subject, date(&h["Date"]), at, content]);
         }
     }
 
@@ -377,7 +394,8 @@ async fn details(
         for h in items(&ask("HomeWorkAssignments".into()).await, "HomeWorkAssignments", "HomeWorkAssignment") {
             let Some((hid, how)) = id(&h["Id"]).and_then(|i| homework.iter().find(|w| w.0 == i)).copied() else { continue };
             let due = day(&h["DueDate"], &today).map(|d| format!("na {d}"));
-            put("HomeWorkAssignments", hid, line(&lead(how, "Nowe zadanie domowe", "Zmienione zadanie domowe"), &[text(&h["Topic"]), due]));
+            let l = line(&lead(how, "Nowe zadanie domowe", "Zmienione zadanie domowe"), &[text(&h["Topic"]), due]);
+            put("HomeWorkAssignments", hid, l, vec![text(&h["Topic"]), date(&h["DueDate"])]);
         }
     }
 
@@ -403,8 +421,9 @@ async fn details(
             .collect();
         for m in found {
             let Some(mid) = id(&m["Id"]) else { continue };
-            let lead = id(&m["Sender"]["Id"]).and_then(|s| people.get(&s)).map_or_else(|| "Nowa wiadomość".to_string(), |p| format!("Nowa wiadomość od {p}"));
-            put("Messages", &mid, line(&lead, &[text(&m["Subject"])]));
+            let sender = id(&m["Sender"]["Id"]).and_then(|s| people.get(&s)).cloned();
+            let lead = sender.as_ref().map_or_else(|| "Nowa wiadomość".to_string(), |p| format!("Nowa wiadomość od {p}"));
+            put("Messages", &mid, line(&lead, &[text(&m["Subject"])]), vec![sender, text(&m["Subject"])]);
         }
     }
     out
@@ -480,18 +499,20 @@ async fn check(app: &App, email: &str, login: &str, name: &str, register: &str, 
     }
     let absent = absences(app, email, login, &found).await;
     let absences: HashSet<String> = absent.keys().cloned().collect();
-    let news: Vec<(&str, &str, &str)> = found
+    // Read even when every device is in its quiet hours: the activity list keeps what the message would have said.
+    let details = if found.iter().any(|c| c.news(&absences)) { details(app, email, login, &found, &absent).await } else { HashMap::new() };
+    let news: Vec<(&str, &str, &str, String)> = found
         .iter()
         .filter(|c| c.news(&absences))
-        .map(|c| (c.kind.as_str(), c.how.as_str(), c.resource.as_deref().unwrap_or_default()))
+        .map(|c| {
+            let resource = c.resource.as_deref().unwrap_or_default();
+            let parts = details.get(&format!("{}/{resource}", c.kind)).filter(|_| c.how != "Delete").map(|d| json!(d.parts).to_string());
+            (c.kind.as_str(), c.how.as_str(), resource, parts.unwrap_or_default())
+        })
         .collect();
     if let Err(e) = app.store.add_activity(email, login, &news) {
         eprintln!("db: {e}");
     }
-    // Details only for someone to read them: notify() skips a device in its quiet hours.
-    let minute = breaks::local(breaks::unix_now()).1;
-    let awake: Vec<&Subscription> = devices.iter().filter(|d| !quiet_at(&d.quiet, minute)).collect();
-    let details = if awake.is_empty() { HashMap::new() } else { details(app, email, login, &found, &absent, &awake).await };
     // Devices that turned different kinds off get different summaries: one per choice.
     let mut told = HashSet::new();
     for off in devices.iter().map(|d| d.off.as_str()) {
@@ -634,6 +655,11 @@ mod tests {
         assert!(quiet_at("13:00-15:00", 13 * 60) && !quiet_at("13:00-15:00", 15 * 60) && !quiet_at("", 0));
     }
 
+    /// Details with only the line a message says.
+    fn told(lines: &[(&str, &str)]) -> HashMap<String, Detail> {
+        lines.iter().map(|&(k, l)| (k.to_string(), Detail { line: l.to_string(), parts: Vec::new() })).collect()
+    }
+
     #[test]
     fn summary_text() {
         let found = changes(&json!({ "Changes": [
@@ -659,17 +685,14 @@ mod tests {
             "a device that turned grades off is not told of them"
         );
         // An entry with details gets its own line; the others keep the summary.
-        let details = HashMap::from([
-            ("Grades/10".to_string(), "Nowa ocena: 5 · Matematyka".to_string()),
-            ("Attendances/13".to_string(), "Nieobecność: Fizyka · lekcja 2 · dziś".to_string()),
-        ]);
+        let details = told(&[("Grades/10", "Nowa ocena: 5 · Matematyka"), ("Attendances/13", "Nieobecność: Fizyka · lekcja 2 · dziś")]);
         assert_eq!(
             summary(&found, &absent, &details, "").map(|s| s.0).as_deref(),
             Some("Nowa ocena: 5 · Matematyka\nNieobecność: Fizyka · lekcja 2 · dziś\nZmienione: oceny. Usunięte: uwagi.")
         );
         assert_eq!(summary(&found, &absent, &details, "oceny").map(|s| s.0).as_deref(), Some("Nieobecność: Fizyka · lekcja 2 · dziś\nUsunięte: uwagi."));
         let twice = changes(&json!({ "Changes": [change(1, "Grades", 10, "Add"), change(2, "Grades", 10, "Edit"), change(3, "Grades", 11, "Add")] }));
-        let same = HashMap::from([("Grades/10".to_string(), "Nowa ocena: 5".to_string()), ("Grades/11".to_string(), "Nowa ocena: 5".to_string())]);
+        let same = told(&[("Grades/10", "Nowa ocena: 5"), ("Grades/11", "Nowa ocena: 5")]);
         assert_eq!(summary(&twice, &HashSet::new(), &same, "").map(|s| s.0).as_deref(), Some("Nowa ocena: 5\nNowa ocena: 5"), "one line per entry");
     }
 
@@ -686,7 +709,8 @@ mod tests {
         assert_eq!(day(&json!("jutro"), "2026-11-12"), None);
         // However many entries come at once, the message stays far below the push payload limit.
         let many = changes(&json!({ "Changes": (0..200).map(|i| change(i, "Notes", i, "Add")).collect::<Vec<_>>() }));
-        let details: HashMap<String, String> = (0..200).map(|i| (format!("Notes/{i}"), line("Nowa uwaga", &[Some("ż".repeat(500))]).unwrap())).collect();
+        let details: HashMap<String, Detail> =
+            (0..200).map(|i| (format!("Notes/{i}"), Detail { line: line("Nowa uwaga", &[Some("ż".repeat(500))]).unwrap(), parts: Vec::new() })).collect();
         let body = summary(&many, &HashSet::new(), &details, "").unwrap().0;
         assert_eq!(body.lines().count(), MAX_LINES + 1, "{body}");
         assert!(body.ends_with("…i jeszcze 195.") && body.len() < 1500, "{} bytes", body.len());
@@ -839,8 +863,16 @@ mod tests {
         assert!(headers["authorization"].to_str().unwrap().starts_with("vapid t="));
         let message: Value = serde_json::from_slice(&crate::push::tests::decrypt(&receiver, &[7; 16], body)).unwrap();
         assert_eq!(message, json!({ "title": "Jan Testowy", "body": "Nowa ocena: 5 · Matematyka · Sprawdzian\nNieobecność: Fizyka · lekcja 2 · dziś", "url": "/#/oceny" }));
-        let kept: Vec<(String, String, String)> = app.store.activity("a@x.pl", "1u").unwrap().into_iter().map(|e| (e.1, e.2, e.3)).collect();
-        assert_eq!(kept, [("Attendances".into(), "Add".into(), "13".into()), ("Grades".into(), "Add".into(), "20".into())], "the same news, newest first");
+        let kept: Vec<(String, String, String, String)> = app.store.activity("a@x.pl", "1u").unwrap().into_iter().map(|e| (e.1, e.2, e.3, e.4)).collect();
+        let at = format!(r#"["Nieobecność","Fizyka","lekcja 2","{}"]"#, breaks::iso(today));
+        assert_eq!(
+            kept,
+            [
+                ("Attendances".into(), "Add".into(), "13".into(), at),
+                ("Grades".into(), "Add".into(), "20".into(), r#"["5","Matematyka","Sprawdzian"]"#.into())
+            ],
+            "the same news, newest first, with what each entry is"
+        );
         let left: Vec<String> = app.store.devices("a@x.pl").unwrap().into_iter().map(|d| d.endpoint).collect();
         assert_eq!(left, [format!("{base}/push/phone")], "a subscription the push service dropped is forgotten");
 
@@ -869,7 +901,7 @@ mod tests {
         round(&app, true).await;
         let made = calls();
         assert!(made.iter().any(|c| c.starts_with("DELETE /PushChanges/")) && !made.iter().any(|c| c.starts_with("POST /push/")), "{made:?}");
-        assert!(!made.iter().any(|c| c.starts_with("GET /Grades")), "no details read for nobody: {made:?}");
+        assert!(made.iter().any(|c| c.starts_with("GET /Grades")), "details read for the activity list all the same: {made:?}");
         app.store.set_quiet("a@x.pl", &format!("{base}/push/phone"), "").unwrap();
 
         // An address that lost access is not polled, and hears of no breaks.

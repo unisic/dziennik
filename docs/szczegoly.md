@@ -116,8 +116,12 @@ terminarz, zmiany w planie. Pomija tematy lekcji. Nowy albo zmieniony wpis dosta
 kategorią i treścią, temat ogłoszenia, termin z kategorią, przedmiotem i datą, zadanie domowe z terminem, "Nowa
 wiadomość od Anna Nowak: temat". Najwyżej 5 linii po 100 znaków, resztę liczy ("…i jeszcze 3."); usunięte wpisy,
 zachowanie, plan i to, czego Librus nie podał, zostają w zbiorczym zdaniu "Nowe: zachowanie. Usunięte: oceny.".
-Szczegóły serwer czyta tylko wtedy, gdy ktoś poza ciszą nocną je dostanie (`Subjects`, listy ocen z kategoriami,
-`Lessons`, `Notes`, `SchoolNotices`, `HomeWorks/{id}`, `HomeWorkAssignments`), i nigdzie ich nie zapisuje. Wiadomość
+Szczegóły serwer czyta w każdej rundzie z nowościami, także w ciszy nocnej (`Subjects`, listy ocen z kategoriami,
+`Lessons`, `Notes`, `SchoolNotices`, `HomeWorks/{id}`, `HomeWorkAssignments`), i zapisuje je przy wpisie aktywności
+(`activity.detail`, części jako JSON, daty ISO, każda najwyżej 200 znaków, całość najwyżej 4000 bajtów, szyfrowane
+`SECRET_KEY`). "Aktywność" pokazuje je pod wpisem, a przy zmianie "było → jest": `GET /api/activity` dokłada do
+zmienionego wpisu (`was`) poprzednie szczegóły tego samego wpisu, więc działa to dla zmian zapisanych po tej wersji i
+w obrębie 300 ostatnich wpisów. Librus podaje tylko, że wpis się zmienił, nie co w nim było. Wiadomość
 szuka na liście (`Messages?afterId=`), bez otwierania, bo otwarcie przez API oznacza ją jako przeczytaną; konto bez
 Mobilnych Dodatków dostaje zbiorcze zdanie. Szczęśliwy numerek idzie osobno ("Szczęśliwy numerek na jutro: 13"),
 gdy kanał zgłosi jego zmianę. Jedno zapytanie na ucznia na rundę, po kolei, dla osób z włączonym urządzeniem.

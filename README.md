@@ -95,7 +95,8 @@ worker.
 - **Wyjątek to powiadomienia i zaplanowane wiadomości:** serwer musi rozmawiać z Librusem, gdy aplikacja jest
   zamknięta. Włączenie powiadomień albo zaplanowanie wiadomości przenosi tokeny tej sesji do kopii szyfrowanej
   `SECRET_KEY`, którą serwer otwiera sam; przy powiadomieniach powstają też urządzenia (z wyłączonymi rodzajami i
-  godzinami ciszy), stan kanałów i aktywność, a przy zaplanowanych wiadomościach ich zaszyfrowana treść (odbiorcy,
+  godzinami ciszy), stan kanałów i aktywność (rodzaj, numer i treść
+  wpisu, np. ocena z przedmiotem albo termin z datą, szyfrowana `SECRET_KEY`, najwyżej 300 wpisów na ucznia), a przy zaplanowanych wiadomościach ich zaszyfrowana treść (odbiorcy,
   temat, treść, czas wysłania; do 50 na osobę, kasowana zaraz po wysłaniu albo anulowaniu). Wyłączenie powiadomień na
   ostatnim urządzeniu (gdy nie ma oczekujących zaplanowanych wiadomości) albo anulowanie ostatniej zaplanowanej
   wiadomości (gdy nie ma powiadomień) przenosi tokeny z powrotem do sesji i kasuje kopię serwerową (a wyłączenie

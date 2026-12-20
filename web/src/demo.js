@@ -28,6 +28,8 @@ function schoolDays(from, n, step) {
   for (let d = shift(from, step); out.length < n; d = shift(d, step)) if (weekday(d) % 6 && !free(d)) out.push(d);
   return step < 0 ? out.reverse() : out;
 }
+/** The categories of calendar entries, by id from 1. */
+const TERMS = ['Sprawdzian', 'Kartkówka', 'Projekt'];
 const ahead = (n) => schoolDays(T, n, 1)[n - 1];
 const back = (n) => schoolDays(T, n, -1)[0];
 const unix = (date, time) => Math.floor(new Date(`${date}T${time}:00`).getTime() / 1000);
@@ -354,6 +356,15 @@ function build(login) {
     { at: unix(ago(3), '08:50'), kind: 'Attendances', change: 'Add', resource: `${ago(3)}/1` },
     { at: NOW - 86400, kind: 'Timetables', change: 'Edit', resource: String(lessonOf(on(next)[2])) },
     { at: NOW - 86400 * 3, kind: 'HomeWorks', change: 'Add', resource: String(tests[0].Id) },
+    // A test moved from yesterday: the activity list shows the date before and after.
+    {
+      at: NOW - 86400 * 2 + 3600,
+      kind: 'HomeWorks',
+      change: 'Edit',
+      resource: String(tests[0].Id),
+      detail: [TERMS[tests[0].Category.Id - 1], SUBJECTS[tests[0].Subject.Id - 1].Name, tests[0].Date, `lekcja ${tests[0].LessonNo}`, tests[0].Content],
+      was: [TERMS[tests[0].Category.Id - 1], SUBJECTS[tests[0].Subject.Id - 1].Name, back(1), `lekcja ${tests[0].LessonNo}`, tests[0].Content],
+    },
     { at: unix(notes[0].Date, '13:00'), kind: 'Notes', change: 'Add', resource: String(notes[0].Id) },
     { at: unix(back(3), '10:00'), kind: 'SchoolNotices', change: 'Add', resource: '1' },
   ].sort((p, q) => q.at - p.at);
@@ -453,7 +464,7 @@ function synergia(d, method, rest, query, body) {
       ...h, StudentsWhoRead: read ? [{ Id: s.user }] : [], StudentsWhoMarkedAsDone: done ? [{ Id: s.user }] : [], HomeworkAssigmentFiles: (files ?? []).map((Name, i) => ({ Id: i + 1, Name })),
     }))),
     Calendars: list('Calendars', [{ Id: 1 }]),
-    'HomeWorks/Categories': list('Categories', [{ Id: 1, Name: 'Sprawdzian' }, { Id: 2, Name: 'Kartkówka' }, { Id: 3, Name: 'Projekt' }]),
+    'HomeWorks/Categories': list('Categories', TERMS.map((Name, i) => ({ Id: i + 1, Name }))),
     'Calendars/ClassFreeDays/Types': list('Types', [{ Id: 1, Name: 'Wycieczka klasowa' }]),
     SchoolNotices: list('SchoolNotices', NOTICES),
     Notes: list('Notes', d.notes),

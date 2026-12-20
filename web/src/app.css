@@ -1,32 +1,58 @@
 /*
- * Achromatic ledger. The chrome holds no colour: actions and the active place are ink, surfaces are flat with a
- * hairline, numbers sit in tabular figures. Hue is kept for data: the grade scale, a subject's tint in the plan, and
- * one blue (--mark) for what is unread, new, or happening now.
+ * Arc's look (uiarc.dev, MIT, Copyright (c) 2026 Elia Kuratli): its neutral oklch scale, hairline borders, round
+ * controls, soft shadows and spring easing, ported from its foundation.css to the names this file already used.
+ * The chrome holds no color: actions and the active place are ink. Hue is kept for data: the grade scale, a
+ * subject's tint in the plan, and one blue (--mark) for what is unread, new, or happening now.
  */
 :root {
   color-scheme: light dark;
-  --bg: #f2f4f7;
-  --surface: #ffffff;
-  --raised: #eceef1;
+  --background: oklch(100% 0 0);
+  --surface: oklch(100% 0 0);
+  --surface-raised: oklch(100% 0 0);
+  --surface-muted: oklch(97.8% 0 0);
+  --foreground: oklch(15% 0 0);
+  --text-secondary: oklch(46% 0 0);
+  --text-muted: oklch(59% 0 0);
+  --border: oklch(93.5% 0 0);
+  --border-subtle: oklch(96.5% 0 0);
+  --border-strong: oklch(82% 0 0);
+  --control-on: oklch(23% 0 0);
+  --control-track: oklch(89.5% 0 0);
+  /* The check drawn on a ticked box, in the color that reads on --control-on. */
+  --check: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='white' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2.5 6.2 5 8.6l4.5-5'/%3E%3C/svg%3E");
+  --shadow-resting: 0 1px 2px oklch(0% 0 0 / 0.035);
+  --shadow-raised: 0 6px 18px oklch(0% 0 0 / 0.065), 0 1px 3px oklch(0% 0 0 / 0.035);
+  --shadow-floating: 0 20px 48px oklch(0% 0 0 / 0.105), 0 3px 10px oklch(0% 0 0 / 0.045);
+  --radius-control: 0.75rem;
+  --radius-panel: 1rem;
+  --radius-surface: 1.25rem;
+  --ease-standard: cubic-bezier(0.22, 1, 0.36, 1);
+  /* Critically damped: a fast start that settles without overshoot. */
+  --ease-spring: linear(0, 0.0213, 0.0739, 0.1443, 0.2235, 0.305, 0.3849, 0.4606, 0.5305, 0.594, 0.6508, 0.7011, 0.7452, 0.7836, 0.8168, 0.8454, 0.8699, 0.8907, 0.9084, 0.9234, 0.9361, 0.9467, 0.9557, 0.9632, 0.9694, 0.9747, 0.979, 0.9826, 0.9857, 0.9882, 0.9902, 0.992, 0.9934, 0.9946, 0.9955, 0.9963, 1);
+  --duration-fast: 160ms;
+  --duration-standard: 240ms;
+
+  --bg: var(--background);
+  --raised: var(--surface-muted);
   /* The picked segment of a switch: lifted off its track. */
-  --lifted: #ffffff;
-  --line: #e1e4e9;
+  --lifted: var(--surface);
+  --line: var(--border);
   /* The edge of a field to type in: darker than a card's hairline, so an empty field reads as one. */
-  --field: #c3c8d0;
-  --rule: #edeff2;
-  --text: #0c0d0f;
-  --muted: #5f6570;
-  --ink: #15171a;
-  --ink-text: #ffffff;
-  --mark: #1d5fbf;
-  --mark-soft: #e6eefb;
+  --field: var(--border-strong);
+  --rule: var(--border-subtle);
+  --text: var(--foreground);
+  --muted: var(--text-secondary);
+  --ink: var(--foreground);
+  --ink-text: var(--background);
+  --mark: oklch(51% 0.11 240);
+  --mark-soft: color-mix(in oklab, var(--mark) 11%, var(--surface));
   /* A subject's tint and edge in the plan: saturation and lightness for the hue each subject gets (Lessons). */
   --tint: 55% 95%;
   --tint-edge: 55% 48%;
-  --danger: #b3261e;
-  --danger-soft: #fdeceb;
-  --ok: #1e6b3a;
-  --ok-soft: #e4f3e9;
+  --danger: oklch(53% 0.18 10);
+  --danger-soft: color-mix(in oklab, var(--danger) 9%, var(--surface));
+  --ok: oklch(50% 0.12 162);
+  --ok-soft: color-mix(in oklab, var(--ok) 10%, var(--surface));
   /* Grade colours: background / text pairs, each at least 4.5:1. */
   --g6: #b4e3c4;
   --g6-text: #0a4426;
@@ -40,10 +66,10 @@
   --g2-text: #9a3c0d;
   --g1: #fbe0de;
   --g1-text: #9c2219;
-  --g0: #eceef1;
+  --g0: var(--surface-muted);
   --g0-text: #40464f;
-  --radius: 8px;
-  --radius-sm: 6px;
+  --radius: var(--radius-control);
+  --radius-sm: calc(var(--radius-control) - 6px);
   --space-1: 4px;
   --space-2: 8px;
   --space-3: 12px;
@@ -55,35 +81,39 @@
   --bar-h: 52px;
   --tabs-h: 58px;
   --side-w: 256px;
-  --ease: cubic-bezier(0.2, 0, 0, 1);
+  --ease: var(--ease-standard);
   /* Layers: bars sit above content, nothing else stacks. */
   --z-bar: 1;
   font: 15px/1.45 'Geist Variable', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  letter-spacing: -0.01em;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
 }
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --bg: #0d0e10;
-    --surface: #151618;
-    --raised: #202226;
-    --lifted: #3d4047;
-    --line: #27292e;
-    --field: #40434a;
-    --rule: #1e2024;
-    --text: #ececee;
-    --muted: #9a9ea6;
-    --ink: #ececee;
-    --ink-text: #0d0e10;
-    --mark: #7eb0ff;
-    --mark-soft: #172640;
+    --background: oklch(19% 0 0);
+    --surface: oklch(21.5% 0 0);
+    --surface-raised: oklch(24% 0 0);
+    --surface-muted: oklch(26% 0 0);
+    --foreground: oklch(96% 0 0);
+    --text-secondary: oklch(77% 0 0);
+    --text-muted: oklch(64% 0 0);
+    --border: oklch(29% 0 0);
+    --border-subtle: oklch(25% 0 0);
+    --border-strong: oklch(40% 0 0);
+    --control-on: oklch(93% 0 0);
+    --control-track: oklch(33% 0 0);
+    --check: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='%23262626' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2.5 6.2 5 8.6l4.5-5'/%3E%3C/svg%3E");
+    --shadow-resting: 0 1px 2px oklch(0% 0 0 / 0.18);
+    --shadow-raised: 0 8px 22px oklch(0% 0 0 / 0.22);
+    --shadow-floating: 0 22px 55px oklch(0% 0 0 / 0.34);
+    --lifted: var(--surface-raised);
+    --mark: oklch(79% 0.095 236);
     --tint: 24% 17%;
     --tint-edge: 45% 58%;
-    --danger: #f2a19a;
-    --danger-soft: #3a1c1a;
-    --ok: #8fd6aa;
-    --ok-soft: #15301f;
+    --danger: oklch(71% 0.155 8);
+    --ok: oklch(79% 0.14 162);
     --g6: #145230;
     --g6-text: #b2f2c9;
     --g5: #163226;
@@ -96,7 +126,6 @@
     --g2-text: #f3b08b;
     --g1: #401c1a;
     --g1-text: #f4a29b;
-    --g0: #202226;
     --g0-text: #b9bec7;
   }
 }
@@ -198,7 +227,7 @@ textarea,
   font: inherit;
   color: inherit;
   min-height: var(--tap);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-control);
 }
 
 input,
@@ -213,6 +242,20 @@ textarea {
   font-size: 16px;
   /* What is typed reads as text, not as the label above it. */
   font-weight: 400;
+  transition-property: border-color, background-color;
+  transition-duration: var(--duration-fast);
+  transition-timing-function: var(--ease-standard);
+}
+
+/* A field answers focus with its edge alone, no ring; the field never changes size. */
+:is(input:not([type='checkbox']), select, textarea):focus-visible {
+  outline: none;
+  border-color: var(--foreground);
+}
+
+input::placeholder,
+textarea::placeholder {
+  color: var(--text-muted);
 }
 
 /* The native list of a select takes its colours from here, not from the page: without them a dark theme
@@ -239,14 +282,14 @@ button,
   font-weight: 500;
   text-decoration: none;
   cursor: pointer;
-  transition-property: transform, background-color, border-color, color;
-  transition-duration: 150ms;
-  transition-timing-function: var(--ease);
+  transition-property: transform, background-color, border-color, color, opacity, box-shadow;
+  transition-duration: var(--duration-fast);
+  transition-timing-function: var(--ease-standard);
 }
 
 button:active:not(:disabled),
 .button:active {
-  transform: scale(0.96);
+  transform: scale(0.97);
 }
 
 /* Hover only where there is a pointer that hovers: after a tap a touch screen leaves :hover stuck. */
@@ -258,8 +301,18 @@ button:active:not(:disabled),
     background-color: var(--raised);
   }
 
+  button:hover:not(:disabled, .primary, .nav-row, .chip, .icon-btn, .link, [aria-pressed='true']),
+  .button:hover:not(.primary),
   .primary:hover:not(:disabled) {
-    opacity: 0.88;
+    box-shadow: var(--shadow-resting);
+  }
+
+  .primary:hover:not(:disabled) {
+    opacity: 0.91;
+  }
+
+  :is(input:not([type='checkbox']), select, textarea):hover:not(:disabled, :focus) {
+    border-color: var(--text-muted);
   }
 
   .icon-btn:hover,
@@ -295,7 +348,7 @@ button:disabled {
 }
 
 :focus-visible {
-  outline: 2px solid var(--mark);
+  outline: 2px solid color-mix(in oklab, var(--foreground) 72%, transparent);
   outline-offset: 2px;
 }
 
@@ -350,6 +403,23 @@ button:disabled {
 @keyframes turn {
   to {
     transform: rotate(360deg);
+  }
+}
+
+/*
+ * What appears eases in. A view's blocks, a list once it has loaded, a banner and an opened detail are inserted
+ * as new elements, and a CSS animation runs once on insertion: nothing re-animates on refresh, no script runs.
+ */
+main > *,
+.banner,
+details[open] > :not(summary) {
+  animation: enter var(--duration-standard) var(--ease-standard) backwards;
+}
+
+@keyframes enter {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
   }
 }
 
@@ -623,8 +693,45 @@ main h1:focus {
   font-weight: 600;
 }
 
-.tabs a[aria-current='page'] .tab-icon {
+/*
+ * The highlight of the current place or the pressed segment, one per nav or switch, slid there by the `glide`
+ * action in util.js. Positioned items paint in order, so the rows after it stay on top.
+ */
+.glide {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: var(--glide-w);
+  height: var(--glide-h);
+  border-radius: var(--radius-sm);
   background: var(--raised);
+  transform: translate(var(--glide-x), var(--glide-y));
+  opacity: 0;
+  pointer-events: none;
+}
+
+[data-glide] > .glide {
+  opacity: 1;
+}
+
+[data-ready] > .glide {
+  transition-property: transform, width, height, opacity;
+  transition-duration: 320ms, 320ms, 320ms, var(--duration-fast);
+  transition-timing-function: var(--ease-spring), var(--ease-spring), var(--ease-spring), var(--ease-standard);
+}
+
+.tabs > .glide {
+  border-radius: 999px;
+}
+
+.side nav {
+  position: relative;
+}
+
+.side nav > a,
+.tabs > a,
+.segmented > button {
+  position: relative;
 }
 
 .badge {
@@ -780,9 +887,12 @@ main h1:focus {
 
 .nav-row[aria-current='page'],
 .nav-row[aria-pressed='true'] {
-  background: var(--raised);
   color: var(--text);
   font-weight: 500;
+}
+
+.nav-row[aria-pressed='true'] {
+  background: var(--raised);
 }
 
 /* The product's name, with the refresh that every view shares. */
@@ -848,6 +958,7 @@ main h1:focus {
 
 .title {
   font-size: 1.6rem;
+  letter-spacing: -0.03em;
   margin-bottom: var(--space-4);
 }
 
@@ -858,6 +969,7 @@ main h1:focus {
 .greeting h1 {
   margin: 0;
   font-size: 1.6rem;
+  letter-spacing: -0.03em;
 }
 
 .greeting p {
@@ -896,8 +1008,8 @@ main h1:focus {
 .card {
   background: var(--surface);
   border: 1px solid var(--line);
-  border-radius: var(--radius);
-  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius-panel);
+  padding: var(--space-4) 20px;
   margin: 0 0 var(--space-3);
 }
 
@@ -932,7 +1044,7 @@ main h1:focus {
 .tour .spot {
   position: fixed;
   border-radius: var(--radius);
-  box-shadow: 0 0 0 100vmax rgb(0 0 0 / 0.55);
+  box-shadow: 0 0 0 100vmax oklch(10% 0 0 / 0.46);
   pointer-events: none;
   transition-property: top, left, width, height;
   transition-duration: 300ms;
@@ -945,11 +1057,12 @@ main h1:focus {
   gap: var(--space-3);
   max-height: calc(100% - 2 * var(--space-4));
   overflow-y: auto;
-  padding: var(--space-4);
+  padding: var(--space-5);
   border: 1px solid var(--line);
-  border-radius: var(--radius);
-  background: var(--surface);
+  border-radius: var(--radius-surface);
+  background: var(--surface-raised);
   color: var(--text);
+  box-shadow: var(--shadow-floating);
 }
 
 .tour h2 {
@@ -1423,23 +1536,33 @@ section.card.today > h2 {
 
 .segmented {
   display: grid;
-  grid-template-columns: repeat(2, 1fr);
+  grid-auto-columns: 1fr;
+  grid-auto-flow: column;
   gap: 2px;
   margin: 0;
   padding: 3px;
-  border-radius: var(--radius);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
   background: var(--raised);
+  position: relative;
+}
+
+.segmented > .glide {
+  border: 1px solid var(--line);
+  border-radius: calc(var(--radius-control) - 4px);
+  background: var(--lifted);
+  box-shadow: var(--shadow-resting);
 }
 
 .segmented button {
-  min-height: calc(var(--tap) - 6px);
-  border: 0;
+  min-height: calc(var(--tap) - 8px);
+  border: 1px solid transparent;
+  border-radius: calc(var(--radius-control) - 4px);
   background: transparent;
   color: var(--muted);
 }
 
 .segmented [aria-pressed='true'] {
-  background: var(--lifted);
   color: var(--text);
 }
 
@@ -2644,6 +2767,10 @@ summary small,
   background: var(--raised);
 }
 
+.feed del {
+  color: var(--muted);
+}
+
 .feed time,
 .messages time {
   flex: none;
@@ -2704,9 +2831,9 @@ summary small,
   margin-top: var(--space-2);
 }
 
-/* The one dot that says "not read yet": after a homework's title and after a message's sender, inside the text. */
+/* The one dot that says "not read yet": after a homework's title and after a message's subject, inside the text. */
 details.unread summary strong::after,
-.messages .unread .who::after {
+.messages .unread .subject::after {
   content: '';
   display: inline-block;
   width: 6px;
@@ -2720,7 +2847,7 @@ details.unread summary strong::after {
   margin-left: 6px;
 }
 
-.messages .unread .who::after {
+.messages .unread .subject::after {
   flex: none;
 }
 
@@ -2741,23 +2868,23 @@ details.done summary > strong {
 }
 
 
-/* Messages: who and when on the first line, the subject under it */
+/* Messages: the subject and when on the first line, who sent it under it */
 
 .messages a {
   align-items: flex-start;
   min-height: 60px;
 }
 
-.messages .who > span,
-.messages .subject {
+.messages .subject > span,
+.messages .who {
   display: block;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-/* The sender cut short when long, the unread dot after it still in view. */
-.messages .who {
+/* The subject cut short when long, the unread dot after it still in view. */
+.messages .subject {
   display: flex;
   align-items: center;
   gap: 6px;
@@ -2765,7 +2892,7 @@ details.done summary > strong {
   font-weight: 500;
 }
 
-.messages .unread .who {
+.messages .unread .subject {
   font-weight: 600;
 }
 
@@ -2775,21 +2902,24 @@ details.done summary > strong {
   box-shadow: inset 0 0 0 1.5px hsl(var(--hue) var(--tint-edge));
 }
 
-.messages .role {
-  flex: none;
-  order: 1;
-  font-weight: 400;
-}
-
-.messages .subject {
+.messages .who {
   margin-top: 2px;
-  font-size: 0.9rem;
+  font-size: 0.85rem;
   color: var(--muted);
 }
 
-/* Read ones step the subject back, unread ones keep it in full ink. */
-.messages .unread .subject {
-  color: var(--text);
+.messages .role {
+  color: var(--text-muted);
+}
+
+.messages time {
+  font-size: 0.8rem;
+  color: var(--text-muted);
+}
+
+.messages .unread time {
+  color: var(--mark);
+  font-weight: 600;
 }
 
 .message .meta {
@@ -3067,12 +3197,43 @@ article.note > .rich {
   margin-bottom: var(--space-3);
 }
 
+/* Arc's checkbox: a soft square that fills with ink and carries a white check. */
 .check input {
-  width: 20px;
-  min-height: 20px;
-  height: 20px;
-  margin: 0;
-  accent-color: var(--ink);
+  flex: none;
+  appearance: none;
+  width: 18px;
+  min-height: 18px;
+  height: 18px;
+  margin: 0 3px;
+  padding: 0;
+  border: 1px solid var(--border-strong);
+  border-radius: 5px;
+  background: var(--surface) no-repeat center / 12px;
+  cursor: pointer;
+  transition-property: border-color, background-color, transform;
+  transition-duration: var(--duration-fast);
+  transition-timing-function: var(--ease-standard);
+}
+
+.check input:checked {
+  border-color: var(--control-on);
+  background-color: var(--control-on);
+  background-image: var(--check);
+}
+
+.check input:active:not(:disabled) {
+  transform: scale(0.95);
+}
+
+.check input:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .check input:not(:checked, :disabled):hover {
+    border-color: var(--text-muted);
+  }
 }
 
 .picked .pill {
@@ -3087,13 +3248,27 @@ article.note > .rich {
 @media (prefers-reduced-motion: reduce) {
   button,
   .button,
+  input,
+  select,
+  textarea,
   details summary::after {
     transition-duration: 0ms;
   }
 
   button:active:not(:disabled),
-  .button:active {
+  .button:active,
+  .check input:active:not(:disabled) {
     transform: none;
+  }
+
+  main > *,
+  .banner,
+  details[open] > :not(summary) {
+    animation: none;
+  }
+
+  .glide {
+    transition-duration: 0ms;
   }
 
   .icon-btn.busy .icon {

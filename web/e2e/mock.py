@@ -495,12 +495,17 @@ class H(SimpleHTTPRequestHandler):
             now = int(dt.datetime.now().timestamp())
             return self.send(200, {"entries": [
                 {"at": now - 600, "kind": "Grades", "change": "Edit", "resource": "2"},
-                {"at": now - 2 * 86400, "kind": "Attendances", "change": "Add", "resource": "5"},
+                {"at": now - 2 * 86400, "kind": "Attendances", "change": "Add", "resource": "5",
+                 "detail": ["Nieobecność", "Fizyka", "lekcja 2", None], "was": None},
                 {"at": now - 3 * 86400, "kind": "Grades", "change": "Delete", "resource": "999"},
                 {"at": now - 4 * 86400, "kind": "SomethingNew", "change": "Add", "resource": "1"},
                 {"at": now - 5 * 86400, "kind": "Timetables", "change": "Edit", "resource": "8"},
                 {"at": now - 6 * 86400, "kind": "Messages", "change": "Add", "resource": "11"},
-                {"at": now - 7 * 86400, "kind": "Notes", "change": "Add", "resource": "3"}]})
+                {"at": now - 7 * 86400, "kind": "Notes", "change": "Add", "resource": "3"},
+                # A term moved and its scope changed: what the edit changed, set against the entry's previous state.
+                {"at": now - 8 * 86400, "kind": "HomeWorks", "change": "Edit", "resource": "4",
+                 "detail": ["Sprawdzian", "Fizyka", (dt.date.today() + dt.timedelta(days=10)).isoformat(), "lekcja 3", "Dział 3"],
+                 "was": ["Sprawdzian", "Fizyka", (dt.date.today() + dt.timedelta(days=7)).isoformat(), "lekcja 3", "Dział 2"]}]})
         if u.path.startswith("/api/activity/"):
             return self.send(200, {"entries": []})
         parts = u.path.split("/", 4)

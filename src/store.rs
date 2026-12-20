@@ -17,10 +17,15 @@ const QUIET_MAX_BYTES: usize = 11;
 const MAX_DEVICES_PER_USER: i64 = 5;
 /// Entries of the activity list kept for one student; older ones go.
 const MAX_ACTIVITY: i64 = 300;
+/// What one activity entry keeps of the entry it is about: a few parts of at most a remark's length.
+const DETAIL_MAX_BYTES: usize = 4000;
 /// Cap on the admin-managed access list; it also bounds the login rate-limit map.
 const MAX_ALLOWED: i64 = 500;
 /// Scheduled messages waiting to be sent per user.
 pub const MAX_SCHEDULED_PER_USER: i64 = 50;
+
+/// An activity entry: (time, resource type, Add|Edit|Delete, resource id, detail).
+pub type Activity = (i64, String, String, String, String);
 
 #[derive(Serialize, Deserialize, Clone)]
 pub struct Account {
@@ -195,11 +200,13 @@ impl Store {
         .map_err(|e| e.to_string())?;
         // Added later: the session's own copy of the tokens, sealed with `session_cipher`, NULL when the session uses
         // the copy kept for notifications; what a device turned off (`Subscription::off`), at first the breaks: a
-        // message every lesson is for those who ask for it; and the hours a device gets nothing (`Subscription::quiet`).
+        // message every lesson is for those who ask for it; the hours a device gets nothing (`Subscription::quiet`);
+        // and what an activity entry was, sealed with SECRET_KEY (`add_activity`).
         for column in [
             "sessions ADD COLUMN tokens BLOB",
             "devices ADD COLUMN off TEXT NOT NULL DEFAULT 'przerwy'",
             "devices ADD COLUMN quiet TEXT NOT NULL DEFAULT ''",
+            "activity ADD COLUMN detail BLOB",
         ] {
             if let Err(e) = db.execute(&format!("ALTER TABLE {column}"), [])
                 && !e.to_string().contains("duplicate column")
@@ -500,14 +507,17 @@ impl Store {
             .collect()
     }
 
-    /// Appends what changed for one student, as (resource type, Add|Edit|Delete, resource id), and trims the list.
-    pub fn add_activity(&self, email: &str, login: &str, entries: &[(&str, &str, &str)]) -> rusqlite::Result<()> {
+    /// Appends what changed for one student, as (resource type, Add|Edit|Delete, resource id, what the entry is now:
+    /// `watch::Detail` parts as JSON, empty when unknown), and trims the list. The detail is diary content (a grade,
+    /// a remark), so it is sealed with SECRET_KEY like the tokens kept for notifications, and cut at `DETAIL_MAX_BYTES`.
+    pub fn add_activity(&self, email: &str, login: &str, entries: &[(&str, &str, &str, String)]) -> rusqlite::Result<()> {
         let mut db = self.conn();
         let tx = db.transaction()?;
-        for (kind, change, resource) in entries {
+        for (kind, change, resource, detail) in entries {
+            let detail = (!detail.is_empty() && detail.len() <= DETAIL_MAX_BYTES).then(|| self.seal(email, detail.as_bytes()));
             tx.execute(
-                "INSERT INTO activity(email, login, at, kind, change, resource) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-                params![email, login, now(), kind, change, resource],
+                "INSERT INTO activity(email, login, at, kind, change, resource, detail) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                params![email, login, now(), kind, change, resource, detail],
             )?;
         }
         tx.execute(
@@ -518,11 +528,16 @@ impl Store {
         tx.commit()
     }
 
-    /// One student's activity, newest first: (time, resource type, change, resource id).
-    pub fn activity(&self, email: &str, login: &str) -> rusqlite::Result<Vec<(i64, String, String, String)>> {
+    /// One student's activity, newest first: (time, resource type, change, resource id, detail as `add_activity`
+    /// took it, empty when unknown).
+    pub fn activity(&self, email: &str, login: &str) -> rusqlite::Result<Vec<Activity>> {
         self.conn()
-            .prepare("SELECT at, kind, change, resource FROM activity WHERE email = ?1 AND login = ?2 ORDER BY id DESC")?
-            .query_map([email, login], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
+            .prepare("SELECT at, kind, change, resource, detail FROM activity WHERE email = ?1 AND login = ?2 ORDER BY id DESC")?
+            .query_map([email, login], |r| {
+                let detail: Option<Vec<u8>> = r.get(4)?;
+                let detail = detail.and_then(|b| self.unseal(email, &b)).and_then(|p| String::from_utf8(p).ok()).unwrap_or_default();
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, detail))
+            })?
             .collect()
     }
 
@@ -705,7 +720,7 @@ mod tests {
         assert_eq!(s.tokens("a@x.pl", Some(&other)).unwrap().access, "fresh");
         s.update_tokens("a@x.pl", Some(&sid), &t("again")).unwrap();
         assert_eq!(s.tokens("a@x.pl", None).unwrap().access, "again", "written back to the copy it came from");
-        s.add_activity("a@x.pl", "1u", &[("Grades", "Add", "1")]).unwrap();
+        s.add_activity("a@x.pl", "1u", &[("Grades", "Add", "1", String::new())]).unwrap();
 
         // Off again: back into this session; the server keeps nothing it can open, and no history.
         s.unshare_tokens("a@x.pl", &sid).unwrap();
@@ -773,13 +788,17 @@ mod tests {
         s.new_session("c@x.pl", None).unwrap();
         assert!(s.watched().unwrap().contains(&"c@x.pl".to_string()));
 
-        let many: Vec<(&str, &str, &str)> = (0..MAX_ACTIVITY + 5).map(|_| ("Grades", "Add", "1")).collect();
+        let many: Vec<(&str, &str, &str, String)> = (0..MAX_ACTIVITY + 5).map(|_| ("Grades", "Add", "1", String::new())).collect();
         s.add_activity("a@x.pl", "1u", &many).unwrap();
-        s.add_activity("a@x.pl", "1u", &[("Grades", "Edit", "7")]).unwrap();
-        s.add_activity("a@x.pl", "2u", &[("Notes", "Add", "9")]).unwrap();
+        s.add_activity("a@x.pl", "1u", &[("Grades", "Edit", "7", r#"["5","Matematyka"]"#.into())]).unwrap();
+        s.add_activity("a@x.pl", "2u", &[("Notes", "Add", "9", "x".repeat(DETAIL_MAX_BYTES + 1))]).unwrap();
         let list = s.activity("a@x.pl", "1u").unwrap();
         assert_eq!(list.len() as i64, MAX_ACTIVITY);
         assert_eq!((list[0].1.as_str(), list[0].2.as_str(), list[0].3.as_str()), ("Grades", "Edit", "7"), "newest first");
+        assert_eq!((list[0].4.as_str(), list[1].4.as_str()), (r#"["5","Matematyka"]"#, ""), "the detail comes back, none where none was");
+        let sealed: Vec<u8> = s.conn().query_row("SELECT detail FROM activity WHERE resource = '7'", [], |r| r.get(0)).unwrap();
+        assert!(!sealed.windows(10).any(|w| w == b"Matematyka"), "the detail is not readable in the database");
+        assert_eq!(s.activity("a@x.pl", "2u").unwrap()[0].4, "", "an oversized detail is left out, the entry stays");
         assert_eq!(s.activity("a@x.pl", "2u").unwrap().len(), 1, "one student's list does not push out another's");
 
         s.revoke("a@x.pl", true).unwrap();

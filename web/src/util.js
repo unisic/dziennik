@@ -265,12 +265,17 @@ export const alias = (name) => (short ? String(name).replace(/\s+(\S)\S*$/u, ' $
  * shortcut: a surname of two words keeps its second; upgrade if the site turns out to write such names.
  */
 export const surnameFirst = (names) =>
-  short
-    ? String(names)
-        .split(/,\s*/)
-        .map((n) => n.replace(/^(\S)\S*\s+([^(]*?\S)(?=\s*(?:\(|$))/u, '$2 $1.'))
-        .join(', ')
-    : names;
+  String(names)
+    .split(/,\s*/)
+    .map((n) => {
+      // Some schools print "Nowak Anna (Nowak Anna) [Nauczyciel]": the name once, the role as the rest do.
+      const clean = n.replace(/^(.+?)\s+\(\1\)/u, '$1').replace(/\s*\[([^\]]+)\]$/u, (_, role) => ` (${role.toLowerCase()})`);
+      return short ? clean.replace(/^(\S)\S*\s+([^(]*?\S)(?=\s*(?:\(|$))/u, '$2 $1.') : clean;
+    })
+    .join(', ');
+
+/** A name and the role after it in parentheses, as the list shows them apart: "Nowak Anna (nauczyciel)". */
+export const nameRole = (who) => /^([^,]*?\S)\s+\(([^()]+)\)$/u.exec(who)?.slice(1) ?? [who, ''];
 
 /** An e-mail address: "k…@gmail.com" in screenshot mode. */
 export const mail = (address) => (short ? String(address).replace(/^(.)[^@]*/u, '$1…') : address);
@@ -315,3 +320,38 @@ export function plain(s) {
 export const room = (name) => (/^sala\b/i.test(name) ? name : t('sala\u00a0{name}', { name }));
 
 export const linkParts = (text) => text.split(/(https?:\/\/[^\s<>"]+)/);
+
+/**
+ * Svelte action for a nav or a segmented switch: keeps its `.glide` child under the child that `mark` picks (the
+ * current place by default, a pressed button in a switch), so the highlight slides from place to place instead of
+ * jumping. Re-placed when that mark moves and when the nav changes size (a sidebar shown
+ * by a wider window, rows shorter on a laptop screen). `data-ready` comes one frame after the first placement, so
+ * the first paint puts the pill in place without sliding there.
+ */
+export function glide(node, mark = '[aria-current="page"]') {
+  const place = () => {
+    const item = node.querySelector(`:scope > ${mark}`);
+    node.toggleAttribute('data-glide', Boolean(item));
+    if (!item) return;
+    const target = item.querySelector('.tab-icon') ?? item;
+    const [a, b] = [target.getBoundingClientRect(), node.getBoundingClientRect()];
+    // The highlight is placed from the nav's padding box, inside its border.
+    const [x, y] = [a.left - b.left - node.clientLeft, a.top - b.top - node.clientTop + node.scrollTop];
+    for (const [k, v] of [['x', x], ['y', y], ['w', a.width], ['h', a.height]]) {
+      node.style.setProperty(`--glide-${k}`, `${v}px`);
+    }
+  };
+  place();
+  const frame = requestAnimationFrame(() => node.toggleAttribute('data-ready', true));
+  const marks = new MutationObserver(place);
+  marks.observe(node, { subtree: true, attributeFilter: ['aria-current', 'aria-pressed'] });
+  const size = new ResizeObserver(place);
+  size.observe(node);
+  return {
+    destroy() {
+      cancelAnimationFrame(frame);
+      marks.disconnect();
+      size.disconnect();
+    },
+  };
+}
