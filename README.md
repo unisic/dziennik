@@ -24,6 +24,8 @@ Hasła nie zapisuje, tokeny trzyma zaszyfrowane.
   Konta bez Mobilnych Dodatków czytają i piszą przez stronę Synergii.
 - **Powiadomienia** (Web Push): zmiany w dzienniku co 10 minut ze szczegółami (ocena i przedmiot, nieobecność i lekcja,
   nadawca i temat wiadomości), szczęśliwy numerek, przerwy. Rodzaje i cisza nocna osobno dla każdego urządzenia.
+- **Blog:** wpisy administratora w Markdown (także z pliku `.md`) z ankietą, reakcjami i komentarzami. Administrator
+  widzi odpowiedzi podpisane imieniem i nazwiskiem z Librusa i dostaje o nich powiadomienia, reszta tylko liczby.
 - **Ustawienia** na urządzeniu: język (polski, angielski, ukraiński), motyw, widok planu, kolory frekwencji i przedmiotów, sposób liczenia średnich, skracanie nazwisk do
   zrzutów ekranu.
 - **Na co dzień:** kilku uczniów na jednym koncie, tryb offline z ostatnimi danymi, instalacja na ekranie telefonu.
@@ -38,6 +40,9 @@ SECRET_KEY=$(openssl rand -hex 32) \
 ADMIN_EMAILS=ty@example.com \
 cargo run --release
 ```
+
+Lokalnie jednym poleceniem: `./start.sh` (ustawienia z `.env`, buduje frontend i uruchamia serwer na
+`http://localhost:8080`).
 
 Zamiast podawać zmienne w wierszu poleceń: `cp .env.example .env`, uzupełnij, potem
 `set -a; . ./.env; set +a; cargo run --release`.

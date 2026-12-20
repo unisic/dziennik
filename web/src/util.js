@@ -136,6 +136,16 @@ export const stored = (key) => {
   }
 };
 
+/** The newest blog post listed on this device (Blog.svelte); the start page counts newer ones as news. */
+export const BLOG_KEY = 'blog-seen';
+export const blogSeen = () => {
+  try {
+    return Number(localStorage.getItem(BLOG_KEY)) || 0;
+  } catch {
+    return 0;
+  }
+};
+
 /**
  * Forced averages: the app counts them from every 1 to 6 grade, whatever Librus sends. For a school that asks for an
  * average and keeps its grades where Librus counts none (descriptive ones, categories left out of the average).

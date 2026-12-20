@@ -1,5 +1,5 @@
 <script>
-  import { synergia, resource, inbox, clock } from './api.svelte.js';
+  import { synergia, resource, inbox, blogNews, clock } from './api.svelte.js';
   import { today, mondayOf, shift, fmtDay, fmtDate, plural, paint } from './util.js';
   import { week, monthEvents, grades, upcomingDay, unseenGrades } from './data.js';
   import Async from './Async.svelte';
@@ -60,6 +60,7 @@
     [
       ['#/wiadomosci', inbox.unread, (n) => plural(n, ['nowa wiadomość', 'nowe wiadomości', 'nowych wiadomości'])],
       ['#/oceny', recent.data?.week, (n) => plural(n, ['nowa ocena', 'nowe oceny', 'nowych ocen'])],
+      ['#/blog', blogNews.count, (n) => plural(n, ['nowy wpis na blogu', 'nowe wpisy na blogu', 'nowych wpisów na blogu'])],
     ]
       .filter(([, n]) => n > 0)
       .map(([href, n, word]) => [href, n, word(n)]),

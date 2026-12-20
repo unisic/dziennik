@@ -11,6 +11,16 @@ ME = {"email": "rodzic@example.com", "admin": True, "push": "BAAA" + "A" * 83, "
 ACCESS = {"fixed": ["rodzic@example.com"], "emails": [{"email": "ala@example.com", "added": 1762675200, "active": True}]}
 FEEDS = {"feeds": [{"login": "1001u", "checked": 1762675200, "error": ""}, {"login": "2002u", "checked": 1762675200, "error": "relogin"}],
          "devices": [{"endpoint": "https://fcm.googleapis.com/fcm/send/e2e", "off": ["przerwy"], "quiet": ""}]}
+# The blog: a post with a poll others answered, one without; "rodzic" signs as Anna Testowa.
+BLOG = {"next": 3, "comment": 3, "posts": [
+    {"id": 2, "title": "Kalkulator frekwencji", "created": 1762675200, "updated": 1762675200, "question": "Chcesz go w dzienniku?",
+     "options": ["Tak", "Nie", "Wszystko jedno"],
+     "body": "## Co to jest\n\nPokazuje, **ile lekcji** możesz jeszcze opuścić.\n\n- liczy z planu lekcji\n- [szczegóły](https://example.com)"},
+    {"id": 1, "title": "Witamy na blogu", "created": 1762588800, "updated": 1762588800, "question": "", "options": [], "body": "Tu piszemy o *nowościach*."}],
+    "answers": [{"post": 2, "email": "ala@example.com", "kind": "vote", "value": "0", "name": "Ala Testowa", "at": 1762678800},
+                {"post": 2, "email": "ala@example.com", "kind": "reaction", "value": "up", "name": "Ala Testowa", "at": 1762678800}],
+    "comments": [{"id": 1, "post": 2, "email": "ala@example.com", "name": "Ala Testowa", "body": "Super, czekam!", "at": 1762678800},
+                 {"id": 2, "post": 2, "email": "rodzic@example.com", "name": "Anna Testowa", "body": "Dzięki za głosy", "at": 1762682400}]}
 # The second student: no Mobilne Dodatki, and a school that also grades with points, words and descriptions.
 OTHER = {
     "Me": {"Me": {"Account": {"Login": "2002u", "GroupId": 5, "IsPremium": False, "IsPremiumDemo": False}}},
@@ -352,6 +362,34 @@ def dynamic(rest, q):
         return users_by(rest.rsplit("/", 1)[1])
     return None
 
+def blog(admin_view):
+    """GET /api/blog and /api/admin/blog as blog.rs answers them."""
+    me, posts = ME["email"], []
+    for p in BLOG["posts"]:
+        answers = [a for a in BLOG["answers"] if a["post"] == p["id"]]
+        comments = [c for c in BLOG["comments"] if c["post"] == p["id"]]
+        v = {k: p[k] for k in ("id", "title", "body", "question", "options", "created", "updated")}
+        if admin_view:
+            v["answers"] = [{k: a[k] for k in ("kind", "value", "name", "at")} for a in answers]
+            v["comments"] = [{k: c[k] for k in ("id", "name", "body", "at")} for c in comments]
+        else:
+            own = {a["kind"]: a["value"] for a in answers if a["email"] == me}
+            v["votes"] = [sum(a["kind"] == "vote" and a["value"] == str(i) for a in answers) for i in range(len(p["options"]))]
+            v["reactions"] = {r: sum(a["kind"] == "reaction" and a["value"] == r for a in answers) for r in ("up", "down")}
+            v["vote"] = int(own["vote"]) if "vote" in own else None
+            v["reaction"] = own.get("reaction")
+            v["comments"] = [dict({"id": c["id"], "body": c["body"], "at": c["at"], "own": c["email"] == me,
+                                   "admin": c["email"] == "rodzic@example.com"}, **({"name": c["name"]} if ME["admin"] else {}))
+                             for c in comments]
+        posts.append(v)
+    return {"posts": posts}
+
+def blog_post(body):
+    q, options = body.get("question", "").strip(), body.get("options", [])
+    if not body.get("title", "").strip() or (q and not 2 <= len(options) <= 10):
+        return None
+    return {"title": body["title"], "body": body.get("body", ""), "question": q, "options": options if q else []}
+
 class H(SimpleHTTPRequestHandler):
     def log_message(self, *a): pass
     def end_headers(self):
@@ -395,6 +433,35 @@ class H(SimpleHTTPRequestHandler):
         rest = p.split("/", 4)[4] if p.startswith("/api/s/") else ""
         if not STATE["logged"] or self.headers.get("content-type") != "application/json":
             return self.send(401, {"error": "unauthorized"})
+        parts = p.split("/")
+        if p == "/api/admin/blog" and ME["admin"]:
+            new = blog_post(body)
+            if not new:
+                return self.send(400, {"error": "bad_request"})
+            now = int(time.time())
+            BLOG["posts"].insert(0, dict(new, id=BLOG["next"], created=now, updated=now)); BLOG["next"] += 1
+            return self.send(200, {"id": BLOG["next"] - 1})
+        if p.startswith("/api/blog/") and len(parts) == 5 and parts[4] in ("answer", "comments"):
+            post = next((x for x in BLOG["posts"] if str(x["id"]) == parts[3]), None)
+            if not post:
+                return self.send(404, {"error": "no_post"})
+            me, at = ME["email"], int(time.time())
+            if parts[4] == "comments":
+                if not body.get("body", "").strip():
+                    return self.send(400, {"error": "bad_request"})
+                BLOG["comments"].append({"id": BLOG["comment"], "post": post["id"], "email": me, "name": "Anna Testowa",
+                                         "body": body["body"].strip(), "at": at})
+                BLOG["comment"] += 1
+                return self.send(200, {"id": BLOG["comment"] - 1})
+            kind, value = body.get("kind"), body.get("value")
+            ok = value is None or (kind == "vote" and isinstance(value, int) and 0 <= value < len(post["options"])) \
+                or (kind == "reaction" and value in ("up", "down"))
+            if kind not in ("vote", "reaction") or not ok:
+                return self.send(400, {"error": "bad_request"})
+            BLOG["answers"] = [a for a in BLOG["answers"] if not (a["post"] == post["id"] and a["email"] == me and a["kind"] == kind)]
+            if value is not None:
+                BLOG["answers"].append({"post": post["id"], "email": me, "kind": kind, "value": str(value), "name": "Anna Testowa", "at": at})
+            self.send_response(204); self.end_headers(); return
         if p.startswith("/api/w/2002u/"):
             page = web_post(p.split("/", 4)[4], body)
             return self.send(200, page) if page else self.send(403, {"error": "bad_path"})
@@ -427,6 +494,15 @@ class H(SimpleHTTPRequestHandler):
                     m["sendAt"] = body["sendAt"]; m["error"] = ""
                     self.send_response(204); self.end_headers(); return
             return self.send(404, {"error": "not_found"})
+        post = next((x for x in BLOG["posts"] if p == f"/api/admin/blog/{x['id']}"), None)
+        if post and STATE["logged"] and ME["admin"]:
+            new = blog_post(json.loads(raw or "{}"))
+            if not new:
+                return self.send(400, {"error": "bad_request"})
+            if new["options"] != post["options"]:
+                BLOG["answers"] = [a for a in BLOG["answers"] if not (a["post"] == post["id"] and a["kind"] == "vote")]
+            post.update(new, updated=int(time.time()))
+            self.send_response(204); self.end_headers(); return
         self.send(401, {"error": "unauthorized"})
     def do_DELETE(self):
         p = urlsplit(self.path).path
@@ -442,6 +518,19 @@ class H(SimpleHTTPRequestHandler):
             login, sid = parts[3], int(parts[4])
             items = SCHEDULED["items"].get(login, [])
             SCHEDULED["items"][login] = [m for m in items if m["id"] != sid]
+            self.send_response(204); self.end_headers(); return
+        parts = p.split("/")
+        if STATE["logged"] and p.startswith("/api/admin/blog/") and ME["admin"] and len(parts) == 5:
+            BLOG["posts"] = [x for x in BLOG["posts"] if str(x["id"]) != parts[4]]
+            BLOG["answers"] = [a for a in BLOG["answers"] if str(a["post"]) != parts[4]]
+            BLOG["comments"] = [c for c in BLOG["comments"] if str(c["post"]) != parts[4]]
+            self.send_response(204); self.end_headers(); return
+        if STATE["logged"] and p.startswith("/api/blog/") and len(parts) == 6 and parts[4] == "comments":
+            mine = lambda c: c["email"] == ME["email"] or ME["admin"]
+            gone = [c for c in BLOG["comments"] if str(c["id"]) == parts[5] and str(c["post"]) == parts[3] and mine(c)]
+            if not gone:
+                return self.send(404, {"error": "not_found"})
+            BLOG["comments"].remove(gone[0])
             self.send_response(204); self.end_headers(); return
         if not STATE["logged"] or not p.startswith("/api/admin/emails/"):
             return self.send(401, {"error": "unauthorized"})
@@ -491,6 +580,10 @@ class H(SimpleHTTPRequestHandler):
             login = u.path.split("/", 4)[3]
             items = sorted(SCHEDULED["items"].get(login, []), key=lambda m: (m["sendAt"], m["id"]))
             return self.send(200, {"messages": items})
+        if u.path == "/api/blog":
+            return self.send(200, blog(False))
+        if u.path == "/api/admin/blog":
+            return self.send(200, blog(True)) if ME["admin"] else self.send(403, {"error": "forbidden"})
         if u.path == "/api/activity/1001u":
             now = int(dt.datetime.now().timestamp())
             return self.send(200, {"entries": [

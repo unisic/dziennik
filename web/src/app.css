@@ -3245,6 +3245,235 @@ article.note > .rich {
   font-size: 0.9rem;
 }
 
+/* Blog: a post's Markdown, its reactions and poll, the comments under it, and the admins' CMS */
+
+.posts .grow {
+  display: grid;
+  gap: 2px;
+}
+
+.wide + .posts {
+  margin-top: var(--space-3);
+}
+
+.post > small {
+  display: block;
+}
+
+.markdown {
+  max-width: 72ch;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+.markdown > * {
+  margin: var(--space-3) 0 0;
+}
+
+.markdown :is(h3, h4, h5) {
+  margin-top: var(--space-4);
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+.markdown h3 {
+  font-size: 1.15rem;
+}
+
+.markdown h4 {
+  font-size: 1rem;
+}
+
+.markdown h5 {
+  color: var(--muted);
+  font-size: 0.95rem;
+}
+
+.markdown :is(ul, ol) {
+  padding-left: 1.5em;
+}
+
+.markdown li + li {
+  margin-top: var(--space-1);
+}
+
+.markdown blockquote {
+  margin-left: 0;
+  padding-left: var(--space-3);
+  border-left: 3px solid var(--line);
+  color: var(--muted);
+}
+
+.markdown code {
+  padding: 0.1em 0.3em;
+  border-radius: 4px;
+  background: var(--raised);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.9em;
+}
+
+.markdown pre {
+  overflow-x: auto;
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-sm);
+  background: var(--raised);
+}
+
+.markdown pre code {
+  padding: 0;
+  background: none;
+}
+
+.markdown hr {
+  border: 0;
+  border-top: 1px solid var(--rule);
+}
+
+.markdown a {
+  text-underline-offset: 3px;
+}
+
+.reactions {
+  display: flex;
+  gap: var(--space-2);
+  margin-top: var(--space-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.reactions [aria-pressed='true'],
+.poll .options [aria-pressed='true'] {
+  border-color: var(--mark);
+  background: var(--mark-soft);
+  color: var(--mark);
+}
+
+.poll .options {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.poll .options button {
+  justify-content: flex-start;
+  text-align: left;
+}
+
+:where(.results, .answers, .comments) {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.results li,
+.answers li {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: var(--space-1) var(--space-3);
+  align-items: baseline;
+  padding: var(--space-2) 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.results li + li,
+.answers li + li,
+.comments li + li {
+  border-top: 1px solid var(--rule);
+}
+
+.share,
+.answers small {
+  grid-column: 1 / -1;
+}
+
+.share {
+  height: 6px;
+  overflow: hidden;
+  border-radius: 3px;
+  background: var(--raised);
+}
+
+.share > span {
+  display: block;
+  height: 100%;
+  background: var(--muted);
+}
+
+.share.mine > span {
+  background: var(--mark);
+}
+
+.comments li {
+  display: grid;
+  justify-items: start;
+  gap: var(--space-1);
+  padding: var(--space-2) 0;
+}
+
+.comments .rich {
+  margin: 0;
+}
+
+.comments .link {
+  min-height: 32px;
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+
+form.comment,
+.editor {
+  display: grid;
+  gap: var(--space-3);
+}
+
+form.comment {
+  margin-top: var(--space-3);
+}
+
+form.comment .primary {
+  justify-self: start;
+}
+
+p.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+/* The file input sits over the button it looks like: a click and the keyboard reach it, the label names it. */
+.file {
+  position: relative;
+  justify-self: start;
+}
+
+.file input {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.file:focus-within .button {
+  outline: 2px solid var(--mark);
+  outline-offset: 2px;
+}
+
+/* Laid out as the labels of the fields around it, the text drawn as the post will show it. */
+.preview {
+  display: grid;
+  gap: var(--space-1);
+  font-weight: 500;
+}
+
+.preview .markdown {
+  font-weight: 400;
+}
+
+.preview .markdown {
+  padding: var(--space-2) var(--space-3);
+  border: 1px dashed var(--line);
+  border-radius: var(--radius-sm);
+}
+
 @media (prefers-reduced-motion: reduce) {
   button,
   .button,

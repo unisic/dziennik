@@ -27,6 +27,21 @@ pub const MAX_SCHEDULED_PER_USER: i64 = 50;
 /// An activity entry: (time, resource type, Add|Edit|Delete, resource id, detail).
 pub type Activity = (i64, String, String, String, String);
 
+/// The blog (`blog.rs`): posts kept at once, and the size of a post's parts in bytes.
+const MAX_POSTS: i64 = 100;
+const TITLE_MAX_BYTES: usize = 200;
+const POST_MAX_BYTES: usize = 50_000;
+const QUESTION_MAX_BYTES: usize = 300;
+const OPTION_MAX_BYTES: usize = 100;
+const MAX_OPTIONS: usize = 10;
+/// What one person writes under the posts: a comment's size, the comments kept for them across the blog, and the
+/// size of the name they sign with. Votes and reactions are one of each per person and post.
+pub const COMMENT_MAX_BYTES: usize = 2000;
+const MAX_COMMENTS_PER_USER: i64 = 200;
+const NAME_MAX_BYTES: usize = 100;
+/// The reactions to a post.
+pub const REACTIONS: &[&str] = &["up", "down"];
+
 #[derive(Serialize, Deserialize, Clone)]
 pub struct Account {
     pub login: String,
@@ -35,6 +50,84 @@ pub struct Account {
     #[serde(rename = "studentName")]
     pub student_name: Option<String>,
     pub state: Option<String>,
+}
+
+/// A blog post, with its poll when `question` is set: one answer of `options` per person.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+pub struct Post {
+    #[serde(default)]
+    pub id: i64,
+    pub title: String,
+    /// Markdown, rendered by the app (`web/src/markdown.js`).
+    pub body: String,
+    #[serde(default)]
+    pub question: String,
+    #[serde(default)]
+    pub options: Vec<String>,
+    #[serde(default)]
+    pub created: i64,
+    #[serde(default)]
+    pub updated: i64,
+}
+
+impl Post {
+    /// Sizes within the limits, a title, and a poll with a question and two options or more, or no poll at all.
+    pub fn fits(&self) -> bool {
+        let poll = if self.question.trim().is_empty() {
+            self.options.is_empty()
+        } else {
+            (2..=MAX_OPTIONS).contains(&self.options.len())
+                && self.options.iter().all(|o| !o.trim().is_empty() && o.len() <= OPTION_MAX_BYTES)
+        };
+        poll && !self.title.trim().is_empty()
+            && self.title.len() <= TITLE_MAX_BYTES
+            && self.body.len() <= POST_MAX_BYTES
+            && self.question.len() <= QUESTION_MAX_BYTES
+    }
+}
+
+/// A vote (`kind` "vote", `value` the option's index) or a reaction ("reaction", one of `REACTIONS`), signed.
+pub struct Answer {
+    pub post: i64,
+    pub kind: String,
+    pub value: String,
+    pub name: String,
+    pub at: i64,
+}
+
+pub struct Comment {
+    pub id: i64,
+    pub post: i64,
+    pub email: String,
+    pub name: String,
+    pub body: String,
+    pub at: i64,
+}
+
+/// `s` cut to at most `max` bytes, on a character boundary.
+fn cut(s: &str, max: usize) -> &str {
+    let mut end = s.len().min(max);
+    while !s.is_char_boundary(end) {
+        end -= 1;
+    }
+    &s[..end]
+}
+
+fn options_json(p: &Post) -> String {
+    serde_json::to_string(&p.options.iter().map(|o| o.trim()).collect::<Vec<_>>()).expect("options serialize")
+}
+
+fn post_row(r: &rusqlite::Row) -> rusqlite::Result<Post> {
+    let options: String = r.get(4)?;
+    Ok(Post {
+        id: r.get(0)?,
+        title: r.get(1)?,
+        body: r.get(2)?,
+        question: r.get(3)?,
+        options: serde_json::from_str(&options).unwrap_or_default(),
+        created: r.get(5)?,
+        updated: r.get(6)?,
+    })
 }
 
 #[derive(Serialize, Deserialize)]
@@ -195,7 +288,33 @@ impl Store {
                  payload BLOB NOT NULL,
                  error TEXT NOT NULL DEFAULT '');
              CREATE INDEX IF NOT EXISTS scheduled_due ON scheduled(send_at);
-             CREATE INDEX IF NOT EXISTS scheduled_owner ON scheduled(email, login, send_at);",
+             CREATE INDEX IF NOT EXISTS scheduled_owner ON scheduled(email, login, send_at);
+             CREATE TABLE IF NOT EXISTS posts(
+                 id INTEGER PRIMARY KEY,
+                 title TEXT NOT NULL,
+                 body TEXT NOT NULL,
+                 question TEXT NOT NULL,
+                 options TEXT NOT NULL,
+                 created INTEGER NOT NULL,
+                 updated INTEGER NOT NULL);
+             CREATE TABLE IF NOT EXISTS answers(
+                 post INTEGER NOT NULL REFERENCES posts(id) ON DELETE CASCADE,
+                 email TEXT NOT NULL REFERENCES users(email) ON DELETE CASCADE,
+                 kind TEXT NOT NULL,
+                 value TEXT NOT NULL,
+                 name TEXT NOT NULL,
+                 at INTEGER NOT NULL,
+                 PRIMARY KEY(post, email, kind));
+             CREATE INDEX IF NOT EXISTS answers_email ON answers(email);
+             CREATE TABLE IF NOT EXISTS comments(
+                 id INTEGER PRIMARY KEY,
+                 post INTEGER NOT NULL REFERENCES posts(id) ON DELETE CASCADE,
+                 email TEXT NOT NULL REFERENCES users(email) ON DELETE CASCADE,
+                 name TEXT NOT NULL,
+                 body TEXT NOT NULL,
+                 at INTEGER NOT NULL);
+             CREATE INDEX IF NOT EXISTS comments_post ON comments(post, id);
+             CREATE INDEX IF NOT EXISTS comments_email ON comments(email);",
         )
         .map_err(|e| e.to_string())?;
         // Added later: the session's own copy of the tokens, sealed with `session_cipher`, NULL when the session uses
@@ -649,6 +768,108 @@ impl Store {
         self.conn().execute("UPDATE scheduled SET error = ?2 WHERE id = ?1", params![id, code])?;
         Ok(())
     }
+
+    /// The blog, newest first.
+    pub fn posts(&self) -> rusqlite::Result<Vec<Post>> {
+        let db = self.conn();
+        let mut q = db.prepare("SELECT id, title, body, question, options, created, updated FROM posts ORDER BY id DESC")?;
+        q.query_map([], post_row)?.collect()
+    }
+
+    pub fn post(&self, id: i64) -> rusqlite::Result<Option<Post>> {
+        let sql = "SELECT id, title, body, question, options, created, updated FROM posts WHERE id = ?1";
+        self.conn().query_row(sql, [id], post_row).optional()
+    }
+
+    /// Adds a post that `fits`; None when the blog has `MAX_POSTS` already.
+    pub fn add_post(&self, p: &Post) -> rusqlite::Result<Option<i64>> {
+        let db = self.conn();
+        let n = db.execute(
+            "INSERT INTO posts(title, body, question, options, created, updated)
+             SELECT ?1, ?2, ?3, ?4, ?5, ?5 WHERE (SELECT COUNT(*) FROM posts) < ?6",
+            params![p.title.trim(), p.body, p.question.trim(), options_json(p), now(), MAX_POSTS],
+        )?;
+        Ok((n == 1).then(|| db.last_insert_rowid()))
+    }
+
+    /// Replaces a post's text and poll; false when there is no such post. Votes go when the options change: they
+    /// would count for answers nobody gave.
+    pub fn edit_post(&self, id: i64, p: &Post) -> rusqlite::Result<bool> {
+        let mut db = self.conn();
+        let tx = db.transaction()?;
+        let Some(old) = tx.query_row("SELECT options FROM posts WHERE id = ?1", [id], |r| r.get::<_, String>(0)).optional()? else {
+            return Ok(false);
+        };
+        let options = options_json(p);
+        tx.execute(
+            "UPDATE posts SET title = ?2, body = ?3, question = ?4, options = ?5, updated = ?6 WHERE id = ?1",
+            params![id, p.title.trim(), p.body, p.question.trim(), options, now()],
+        )?;
+        if old != options {
+            tx.execute("DELETE FROM answers WHERE post = ?1 AND kind = 'vote'", [id])?;
+        }
+        tx.commit()?;
+        Ok(true)
+    }
+
+    /// Deletes a post with everything written under it.
+    pub fn delete_post(&self, id: i64) -> rusqlite::Result<bool> {
+        Ok(self.conn().execute("DELETE FROM posts WHERE id = ?1", [id])? == 1)
+    }
+
+    /// Sets the person's vote or reaction to a post, signed with `name`, or takes it back with `None`.
+    pub fn answer(&self, post: i64, email: &str, kind: &str, value: Option<&str>, name: &str) -> rusqlite::Result<()> {
+        let db = self.conn();
+        match value {
+            Some(v) => db.execute(
+                "INSERT INTO answers(post, email, kind, value, name, at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+                 ON CONFLICT(post, email, kind) DO UPDATE SET value = excluded.value, name = excluded.name, at = excluded.at",
+                params![post, email, kind, v, cut(name, NAME_MAX_BYTES), now()],
+            )?,
+            None => db.execute("DELETE FROM answers WHERE post = ?1 AND email = ?2 AND kind = ?3", params![post, email, kind])?,
+        };
+        Ok(())
+    }
+
+    /// The votes and reactions, oldest first: everyone's, or with `email` only that person's.
+    pub fn answers(&self, email: Option<&str>) -> rusqlite::Result<Vec<Answer>> {
+        let db = self.conn();
+        let mut q = db.prepare("SELECT post, kind, value, name, at FROM answers WHERE ?1 IS NULL OR email = ?1 ORDER BY at, rowid")?;
+        q.query_map([email], |r| Ok(Answer { post: r.get(0)?, kind: r.get(1)?, value: r.get(2)?, name: r.get(3)?, at: r.get(4)? }))?
+            .collect()
+    }
+
+    /// How many people gave each answer: (post, kind, value, count).
+    pub fn tally(&self) -> rusqlite::Result<Vec<(i64, String, String, i64)>> {
+        let db = self.conn();
+        let mut q = db.prepare("SELECT post, kind, value, COUNT(*) FROM answers GROUP BY post, kind, value")?;
+        q.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?.collect()
+    }
+
+    /// Adds a comment signed with `name`; None when its author has `MAX_COMMENTS_PER_USER` already.
+    pub fn add_comment(&self, post: i64, email: &str, name: &str, body: &str) -> rusqlite::Result<Option<i64>> {
+        let db = self.conn();
+        let n = db.execute(
+            "INSERT INTO comments(post, email, name, body, at)
+             SELECT ?1, ?2, ?3, ?4, ?5 WHERE (SELECT COUNT(*) FROM comments WHERE email = ?2) < ?6",
+            params![post, email, cut(name, NAME_MAX_BYTES), body, now(), MAX_COMMENTS_PER_USER],
+        )?;
+        Ok((n == 1).then(|| db.last_insert_rowid()))
+    }
+
+    /// Deletes a comment under the post: with `email`, only one that person wrote.
+    pub fn delete_comment(&self, post: i64, id: i64, email: Option<&str>) -> rusqlite::Result<bool> {
+        let sql = "DELETE FROM comments WHERE id = ?1 AND post = ?2 AND (?3 IS NULL OR email = ?3)";
+        Ok(self.conn().execute(sql, params![id, post, email])? == 1)
+    }
+
+    /// The comments, oldest first.
+    pub fn comments(&self) -> rusqlite::Result<Vec<Comment>> {
+        let db = self.conn();
+        let mut q = db.prepare("SELECT id, post, email, name, body, at FROM comments ORDER BY id")?;
+        q.query_map([], |r| Ok(Comment { id: r.get(0)?, post: r.get(1)?, email: r.get(2)?, name: r.get(3)?, body: r.get(4)?, at: r.get(5)? }))?
+            .collect()
+    }
 }
 
 #[cfg(test)]
@@ -738,6 +959,67 @@ mod tests {
         // Deleting one's data takes every session with it.
         s.forget("a@x.pl").unwrap();
         assert!(s.session_email(&sid).is_none() && s.tokens("a@x.pl", Some(&sid)).is_none());
+    }
+
+    #[test]
+    fn blog_and_what_people_write_under_it() {
+        let s = Store::open(":memory:", &"ab".repeat(32)).expect("store");
+        for e in ["a@x.pl", "b@x.pl"] {
+            s.new_session(e, None).unwrap();
+        }
+        let post = |q: &str, o: &[&str]| Post {
+            title: "Kalkulator".into(),
+            body: "**Chcecie?**".into(),
+            question: q.into(),
+            options: o.iter().map(|x| x.to_string()).collect(),
+            ..Post::default()
+        };
+        assert!(post("", &[]).fits() && post("Chcesz?", &["Tak", "Nie"]).fits());
+        assert!(!post("Chcesz?", &["Tak"]).fits(), "a poll needs two options");
+        assert!(!post("", &["Tak", "Nie"]).fits() && !post("Chcesz?", &["Tak", " "]).fits());
+        assert!(!Post { title: " ".into(), ..post("", &[]) }.fits() && !Post { body: "x".repeat(POST_MAX_BYTES + 1), ..post("", &[]) }.fits());
+
+        let id = s.add_post(&post(" Chcesz? ", &["Tak ", "Nie"])).unwrap().unwrap();
+        assert_eq!(s.post(id).unwrap().map(|p| (p.question, p.options)), Some(("Chcesz?".into(), vec!["Tak".into(), "Nie".into()])));
+        s.answer(id, "a@x.pl", "vote", Some("0"), "Anna Nowak").unwrap();
+        s.answer(id, "a@x.pl", "vote", Some("1"), "Anna Nowak").unwrap();
+        s.answer(id, "b@x.pl", "vote", Some("1"), &"Ż".repeat(NAME_MAX_BYTES)).unwrap();
+        s.answer(id, "b@x.pl", "reaction", Some("up"), "Bartek").unwrap();
+        assert_eq!(s.tally().unwrap(), [(id, "reaction".into(), "up".into(), 1), (id, "vote".into(), "1".into(), 2)]);
+        assert!(s.answers(Some("b@x.pl")).unwrap().iter().all(|a| a.name.len() <= NAME_MAX_BYTES));
+        s.answer(id, "b@x.pl", "reaction", None, "").unwrap();
+        assert_eq!(s.answers(None).unwrap().len(), 2);
+
+        // New wording keeps the votes; other options drop them, the reactions stay.
+        s.answer(id, "b@x.pl", "reaction", Some("down"), "Bartek").unwrap();
+        assert!(s.edit_post(id, &Post { title: "Kalkulator frekwencji".into(), ..post("Chcesz?", &["Tak", "Nie"]) }).unwrap());
+        assert_eq!(s.answers(None).unwrap().len(), 3);
+        assert!(s.edit_post(id, &post("Chcesz?", &["Tak", "Nie", "Nie wiem"])).unwrap());
+        assert_eq!(s.answers(None).unwrap().iter().map(|a| a.kind.as_str()).collect::<Vec<_>>(), ["reaction"]);
+        assert!(!s.edit_post(id + 1, &post("", &[])).unwrap());
+
+        let c = s.add_comment(id, "a@x.pl", "Anna Nowak", "Super").unwrap().unwrap();
+        assert!(!s.delete_comment(id, c, Some("b@x.pl")).unwrap(), "only the author or an admin");
+        assert!(s.delete_comment(id, c, Some("a@x.pl")).unwrap());
+        for _ in 0..MAX_COMMENTS_PER_USER {
+            s.add_comment(id, "a@x.pl", "Anna Nowak", "x").unwrap().unwrap();
+        }
+        assert_eq!(s.add_comment(id, "a@x.pl", "Anna Nowak", "x").unwrap(), None);
+        let b = s.add_comment(id, "b@x.pl", "Bartek", "Nie").unwrap().unwrap();
+        assert!(s.delete_comment(id, b, None).unwrap());
+
+        // Forgetting a person takes what they wrote; deleting a post takes everything under it.
+        s.answer(id, "a@x.pl", "vote", Some("2"), "Anna Nowak").unwrap();
+        s.forget("a@x.pl").unwrap();
+        assert!(s.comments().unwrap().is_empty() && s.answers(Some("a@x.pl")).unwrap().is_empty());
+        s.add_comment(id, "b@x.pl", "Bartek", "Nie").unwrap().unwrap();
+        assert!(s.delete_post(id).unwrap());
+        assert!(s.comments().unwrap().is_empty() && s.answers(None).unwrap().is_empty() && s.posts().unwrap().is_empty());
+
+        for _ in 0..MAX_POSTS {
+            s.add_post(&post("", &[])).unwrap().unwrap();
+        }
+        assert_eq!(s.add_post(&post("", &[])).unwrap(), None);
     }
 
     #[test]

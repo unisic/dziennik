@@ -191,6 +191,39 @@ tylko ten, kto nie otwierał aplikacji przez 30 dni. Tokeny LIBRUS osoby, które
 urządzenia z powiadomieniami, są kasowane przy najbliższym logowaniu kogokolwiek. Wygaśnięcie sesji albo cofnięcie
 dostępu czyści też dane zapisane w przeglądarce na tryb offline.
 
+## Blog
+
+"Blog" w "Więcej" pokazuje wpisy administratora. Administrator pisze je na stronie "CMS" (link na blogu i w "Więcej",
+widoczny tylko dla adresów z `ADMIN_EMAILS`): tytuł, treść w Markdown wpisana albo wczytana z pliku `.md` (nagłówek
+`# …` z pliku staje się tytułem, gdy pole jest puste), podgląd i opcjonalna ankieta, pytanie i od 2 do 10 odpowiedzi.
+Markdown zamienia na elementy strony `web/src/markdown.js`, bez HTML: nagłówki, akapity, listy, cytaty, kod, linie,
+pogrubienie, kursywa, linki tylko `http(s):`, `mailto:` i `#/…`; zewnętrzne otwierają się w nowej karcie.
+
+Pod wpisem każdy zalogowany ma jedną reakcję ("Podoba mi się" albo "Nie podoba mi się"), jeden głos w ankiecie, który
+zmienia albo wycofuje, i komentarze, które sam usuwa. Przy głosie, reakcji i komentarzu serwer zapisuje imię i
+nazwisko z Librusa (`GET /Me` pierwszego konta tej osoby: `Account.FirstName/LastName`, a bez nich `User`; pola wzięte
+z szkolny-android, niesprawdzone na prawdziwym koncie). Bez nazwiska odpowiedź zostaje odrzucona (`no_name`).
+Administrator widzi na blogu nazwiska przy komentarzach, a w CMS przy każdym głosie, reakcji i komentarzu, i usuwa
+dowolny komentarz. Pozostali widzą liczby głosów i reakcji, swój wybór oraz komentarze podpisane tylko "Ty",
+"Administrator" albo "Anonim"; API (`GET /api/blog`) nie wysyła im nazwisk.
+
+Każda nowa odpowiedź kogoś spoza administratorów idzie powiadomieniem na urządzenia administratorów ("Blog: głosy,
+reakcje i komentarze" na stronie powiadomień, rodzaj `opinie`), z tytułem wpisu i linkiem do jego wyników w CMS.
+
+Dane leżą w SQLite (`posts`, `answers`, `comments`). Usunięcie wpisu kasuje jego głosy, reakcje i komentarze, a
+usunięcie osoby (wygasła sesja bez urządzenia, "Usuń moje dane", cofnięty dostęp) kasuje jej odpowiedzi. Zmiana
+odpowiedzi w ankiecie kasuje oddane głosy, reakcje zostają. Limity: 100 wpisów, 50 kB treści, tytuł 200 bajtów,
+pytanie 300, odpowiedź 100, komentarz 2000 bajtów i 200 komentarzy na osobę. Liczba wpisów nowszych niż ostatnia wizyta
+na blogu na tym urządzeniu (`localStorage`, klucz `blog-seen`) stoi przy "Blog" w menu i na zakładce "Więcej" oraz w
+linii nowości na starcie. Aplikacja liczy je przy starcie i przy odświeżeniu, nie przy każdej zmianie strony, bo lista
+niesie treść wszystkich wpisów.
+
+Konta testowe do sprawdzenia, jak blog widzi ktoś bez uprawnień administratora: przy `DUMMY_ACCOUNTS=1` loguje się
+adres `imie.nazwisko@dummy` z dowolnym hasłem, bez Librusa i bez listy dostępu. Takie konto nie ma ucznia (widzi
+strony o osobie, w tym blog) i podpisuje się imieniem z adresu, "ewa.zajac@dummy" jako "Ewa Zajac". Tylko do testów na
+własnym komputerze: z tą zmienną zaloguje się każdy, kto zna adres serwera, a serwer przypomina o tym w logu przy
+starcie.
+
 ## Wygląd i zachowanie
 
 Jeden arkusz `web/src/app.css`: neutralna oprawa bez koloru marki, płaskie powierzchnie z jedną linią, liczby w

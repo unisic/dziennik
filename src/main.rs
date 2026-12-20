@@ -1,3 +1,4 @@
+mod blog;
 mod breaks;
 mod librus;
 // VULCAN is off: eduVULCAN's terms (ch. II sec. 15) allow only a browser without VULCAN's written consent, and the
@@ -70,6 +71,8 @@ struct App {
     operator: String,
     /// BUILD_STATE from build.rs, as `confirm` left it at start.
     build: &'static str,
+    /// DUMMY_ACCOUNTS=1: test accounts `name.surname@dummy` sign in with any password and no Librus (`App::dummy`).
+    dummy: bool,
 }
 
 type Shared = State<Arc<App>>;
@@ -150,7 +153,19 @@ fn me_json(email: &str, t: &Tokens, app: &App) -> Value {
 
 impl App {
     fn is_allowed(&self, email: &str) -> bool {
-        self.admins.contains(email) || self.allowed.contains(email) || self.store.is_allowed(email)
+        self.admins.contains(email) || self.allowed.contains(email) || self.store.is_allowed(email) || self.dummy(email).is_some()
+    }
+
+    /// The name a test account signs with, "ewa.zajac@dummy" as "Ewa Zajac"; None for a real address or with
+    /// DUMMY_ACCOUNTS off. Such an account has no student: it sees the pages about the person, the blog among them.
+    fn dummy(&self, email: &str) -> Option<String> {
+        let local = email.strip_suffix("@dummy").filter(|_| self.dummy)?;
+        let word = |w: &str| {
+            let mut c = w.chars();
+            c.next().map(|f| f.to_uppercase().chain(c).collect::<String>()).unwrap_or_default()
+        };
+        let name = local.split(['.', '_', '-']).filter(|w| !w.is_empty()).map(word).collect::<Vec<_>>().join(" ");
+        (!name.is_empty() && !local.contains('@')).then_some(name)
     }
 
     /// Checks access on every request, so a session cannot outlive a revoked address.
@@ -286,6 +301,11 @@ async fn login(State(app): Shared, Json(b): Json<LoginBody>) -> Response {
 async fn sign_in(app: &App, typed: &str, email: &str, password: &str, said: &mut String) -> Result<Response, ApiError> {
     if password.is_empty() || password.len() > 512 {
         return Err(ApiError(StatusCode::BAD_REQUEST, "bad_request"));
+    }
+    if app.dummy(email).is_some() {
+        let t = Tokens { access: String::new(), refresh: String::new(), accounts: Vec::new() };
+        let sid = app.store.new_session(email, Some(&t)).map_err(db_err)?;
+        return Ok(([(header::SET_COOKIE, session_cookie(&sid, SESSION_TTL_SECS))], Json(me_json(email, &t, app))).into_response());
     }
     app.take_attempt(email)?;
     let tok = librus::login(typed, password).await.inspect_err(|e| {
@@ -931,7 +951,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         days: Mutex::default(),
         operator: env("OPERATOR", "").trim().to_string(),
         build,
+        dummy: env("DUMMY_ACCOUNTS", "") == "1",
     });
+    if app.dummy {
+        eprintln!("DUMMY_ACCOUNTS=1: anyone may sign in as name.surname@dummy with any password; local tests only");
+    }
     tokio::spawn(watch::run(app.clone()));
     tokio::spawn(breaks::run(app.clone()));
     tokio::spawn(schedule::run(app.clone()));
@@ -952,6 +976,12 @@ fn router(app: Arc<App>, web_dir: &str) -> Router {
         .route("/api/warning.js", get(warning_js))
         .route("/api/admin/emails", get(access).post(allow))
         .route("/api/admin/emails/{email}", delete(revoke))
+        .route("/api/blog", get(blog::list))
+        .route("/api/blog/{id}/answer", post(blog::answer))
+        .route("/api/blog/{id}/comments", post(blog::comment))
+        .route("/api/blog/{id}/comments/{comment}", delete(blog::uncomment))
+        .route("/api/admin/blog", get(blog::admin_list).post(blog::add))
+        .route("/api/admin/blog/{id}", put(blog::edit).delete(blog::remove))
         .route("/api/push", get(feeds).post(add_device).put(device_off).delete(remove_device))
         .route("/api/activity/{login}", get(activity))
         .route("/api/scheduled/{login}", get(list_scheduled).post(create_scheduled))
@@ -1001,6 +1031,7 @@ mod tests {
             days: Mutex::default(),
             operator: String::new(),
             build: "modified",
+            dummy: false,
         });
         let account = Account { login: "1u".into(), access_token: Some("tok".into()), student_name: None, state: None };
         let tokens = Tokens { access: "p".into(), refresh: "r".into(), accounts: vec![account] };
@@ -1097,9 +1128,11 @@ mod tests {
         assert_eq!(ask(Method::DELETE, "/api/admin/emails/guest@x.pl", &user, None).await, refused(403, "forbidden"));
         assert!(!app.store.is_allowed("new@x.pl") && app.store.is_allowed("guest@x.pl"));
         assert_eq!(ask(Method::GET, "/api/admin/emails", &admin, None).await.0, 200);
-        // An address off the list is turned away before Librus is asked.
-        let stranger = json!({ "email": "nobody@x.pl", "password": "x" });
-        assert_eq!(ask(Method::POST, "/api/login", "", Some(stranger)).await, refused(403, "not_allowed"));
+        // An address off the list is turned away before Librus is asked; a test account too, with DUMMY_ACCOUNTS off.
+        for email in ["nobody@x.pl", "ewa.zajac@dummy"] {
+            let stranger = json!({ "email": email, "password": "x" });
+            assert_eq!(ask(Method::POST, "/api/login", "", Some(stranger)).await, refused(403, "not_allowed"));
+        }
         // The admin's list says why an address last failed to sign in; taking the address off forgets it.
         app.failures().insert("guest@x.pl".into(), ("bad_credentials", "To dane SYNERGIA".into(), 5));
         let list = http.get(format!("{base}/api/admin/emails")).header(header::COOKIE, format!("sid={admin}")).send().await.unwrap();

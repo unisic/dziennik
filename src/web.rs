@@ -240,6 +240,7 @@ mod tests {
             days: Mutex::default(),
             operator: String::new(),
             build: "official",
+            dummy: false,
         };
         let account = Account { login: "1u".into(), access_token: Some("tok".into()), student_name: None, state: None };
         app.store.put_tokens("a@x.pl", &Tokens { access: "p".into(), refresh: "r".into(), accounts: vec![account] }).unwrap();

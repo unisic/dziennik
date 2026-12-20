@@ -33,6 +33,8 @@
     ['plan', t('Zmiany w planie')],
     ['numerek', t('Szczęśliwy numerek')],
     ['przerwy', t('Przerwy: ile trwają i jaka lekcja następna')],
+    // What people give under the blog's posts goes to the admins only (blog.rs).
+    ...(session.me?.admin ? [['opinie', t('Blog: głosy, reakcje i komentarze')]] : []),
   ];
 
   /** What the server last heard from Librus, per student. Read again whenever the switch changes. */

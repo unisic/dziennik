@@ -60,9 +60,10 @@ const KINDS: &[(&str, &str, &str)] = &[
     ("Timetables", "plan lekcji", "plan"),
 ];
 
-/// The kinds of message a device can turn off: the pages of `KINDS`, the lucky number and the breaks (`breaks`).
+/// The kinds of message a device can turn off: the pages of `KINDS`, the lucky number, the breaks (`breaks`) and, for
+/// the admins, what people give under the blog's posts (`blog::GROUP`).
 pub const GROUPS: &[&str] =
-    &["oceny", "zachowanie", "frekwencja", "uwagi", "wiadomosci", "ogloszenia", "zadania", "terminarz", "plan", "numerek", "przerwy"];
+    &["oceny", "zachowanie", "frekwencja", "uwagi", "wiadomosci", "ogloszenia", "zadania", "terminarz", "plan", "numerek", "przerwy", "opinie"];
 
 /// Whether a device whose `Subscription::off` is `off` wants messages of `group`.
 pub fn wants(off: &str, group: &str) -> bool {
@@ -798,6 +799,7 @@ mod tests {
             days: Mutex::default(),
             operator: String::new(),
             build: "official",
+            dummy: false,
         };
         let account = Account { login: "1u".into(), access_token: Some("tok".into()), student_name: Some("Jan Testowy".into()), state: None };
         app.store.put_tokens("a@x.pl", &Tokens { access: "p".into(), refresh: "r".into(), accounts: vec![account] }).unwrap();

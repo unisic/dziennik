@@ -2,6 +2,7 @@
 export const session = $state({ me: undefined });
 import { untrack } from 'svelte';
 import { t, lang } from './i18n.js';
+import { blogSeen } from './util.js';
 
 const SYNCED_KEY = 'synced';
 /**
@@ -94,6 +95,10 @@ const MESSAGES = {
   bad_send_at: t('Wybierz datę i godzinę w przyszłości.'),
   schedule_full: t('Osiągnięto limit zaplanowanych wiadomości. Anuluj część z nich, żeby dodać nowe.'),
   rejected: t('Librus odrzucił wiadomość.'),
+  blog_full: t('Blog ma już 100 wpisów. Usuń stare, zanim dodasz nowy.'),
+  too_many_comments: t('Masz już 200 komentarzy. Usuń stare, zanim dodasz nowy.'),
+  no_name: t('Librus nie podał imienia i nazwiska tego konta, a bez podpisu nie da się odpowiedzieć.'),
+  no_post: t('Tego wpisu już nie ma.'),
 };
 
 export function message(e) {
@@ -173,6 +178,14 @@ export function refreshUnread(login) {
     (r) => seq === unreadSeq && inbox.login === login && (inbox.unread = Number(r.UnreadMessages) || 0),
     (e) => e.message, // badge only: the last count stays, and the reason goes to a caller that knows another source
   );
+}
+
+/** Blog posts newer than the newest listed on this device (`blogSeen`): the blog's badge and the start page's line. */
+export const blogNews = $state({ count: 0 });
+
+/** Optional: without the blog the badge stays as it was. */
+export function refreshBlog() {
+  return api('blog').then((b) => (blogNews.count = b.posts.filter((p) => p.id > blogSeen()).length), () => {});
 }
 
 const lookups = new Map();

@@ -34,7 +34,7 @@ const loaded = `!!document.querySelector('main') && !document.querySelector('mai
 await send('Page.enable');
 await send('Runtime.enable');
 await send('Log.enable');
-const VIEWS = ['start', 'oceny', 'plan', 'frekwencja', 'wiadomosci', 'terminarz', 'aktywnosc', 'zadania', 'tematy', 'ogloszenia', 'uwagi', 'zachowanie', 'nauczyciele', 'powiadomienia', 'ustawienia', 'dostep'];
+const VIEWS = ['start', 'oceny', 'plan', 'frekwencja', 'wiadomosci', 'terminarz', 'aktywnosc', 'zadania', 'tematy', 'ogloszenia', 'uwagi', 'zachowanie', 'nauczyciele', 'powiadomienia', 'ustawienia', 'dostep', 'blog', 'cms'];
 for (const [size, width, height, mobile] of [['phone', 390, 844, true], ['desktop', 1280, 800, false]]) {
   await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile });
   await send('Page.navigate', { url: `${base}/#/start` });

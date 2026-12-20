@@ -33,6 +33,9 @@
     <strong>{t('Jak długo:')}</strong> {t('sesja wygasa najpóźniej 30 dni po ostatnim użyciu, a\u00a0wtedy znika wszystko, co jej dotyczy. Wylogowanie z\u00a0ostatniego urządzenia albo „Usuń moje dane” kasuje dane od razu. Historia zmian to najwyżej 300 wpisów na ucznia. Zaplanowana wiadomość (najwyżej 50 na osobę) znika zaraz po wysłaniu albo anulowaniu. Adres na liście dostępu zostaje, dopóki administrator go nie usunie. Przy adresie z\u00a0listy administrator widzi, czy ktoś się z\u00a0niego zalogował, a\u00a0po nieudanej próbie jej czas i\u00a0powód (np. złe hasło), bez hasła; ta notatka jest tylko w\u00a0pamięci serwera i\u00a0znika po udanym logowaniu, usunięciu adresu albo restarcie.')}
   </p>
   <p>
+    <strong>{t('Blog:')}</strong> {t('gdy głosujesz w\u00a0ankiecie, reagujesz na wpis albo go komentujesz, serwer zapisuje głos, reakcję albo treść komentarza z\u00a0czasem dodania i\u00a0Twoim imieniem i\u00a0nazwiskiem z\u00a0Librusa. Administrator widzi je razem z\u00a0imieniem i\u00a0nazwiskiem i\u00a0dostaje o\u00a0nich powiadomienie; inni użytkownicy widzą tylko liczby głosów i\u00a0reakcji oraz komentarze bez podpisu. Podstawą jest zgoda (art.\u00a06 ust.\u00a01 lit.\u00a0a RODO), którą wycofujesz, cofając głos lub reakcję albo usuwając komentarz. Znikają też razem z\u00a0wpisem i\u00a0z\u00a0resztą Twoich danych.')}
+  </p>
+  <p>
     <strong>{t('Twoje prawa:')}</strong> {t('dostęp do danych, ich sprostowanie, usunięcie, ograniczenie przetwarzania, przeniesienie i\u00a0sprzeciw. Usunięcie: przycisk „Usuń moje dane” w\u00a0Ustawieniach; o\u00a0resztę poproś administratora. Możesz złożyć skargę do Prezesa UODO (uodo.gov.pl). Podanie danych jest dobrowolne, ale bez nich aplikacja nie działa. Nikt nie podejmuje na ich podstawie zautomatyzowanych decyzji.')}
   </p>
 </div>

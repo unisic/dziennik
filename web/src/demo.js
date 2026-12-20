@@ -401,6 +401,75 @@ const ACCESS = { fixed: [ME.email], emails: [{ email: 'babcia.kowalczyk@example.
 const accounts = new Map();
 let logged = true;
 
+// The blog as the admin keeps it: who answered and commented, signed; the demo's parent signs as Anna Kowalczyk.
+const SIGNED = 'Anna Kowalczyk';
+const BLOG = {
+  next: 3,
+  comment: 2,
+  posts: [
+    {
+      id: 2, title: 'Nowość: ile lekcji możesz opuścić', created: NOW - 86400 * 2, updated: NOW - 86400 * 2, question: 'Przyda Ci się taki kalkulator?', options: ['Tak, bardzo', 'Raczej tak', 'Nie'],
+      body: '## Co to jest\n\nKalkulator pokazuje, **ile nieobecności** zostało do progu z przedmiotu.\n\n- liczy z planu lekcji do końca roku\n- uwzględnia dni wolne\n\n> Daj znać w ankiecie, czy go chcesz.',
+    },
+    { id: 1, title: 'Witamy na blogu', created: NOW - 86400 * 9, updated: NOW - 86400 * 9, question: '', options: [], body: 'Tu piszemy o *nowościach* w dzienniku. Pod każdym wpisem możesz zareagować i zostawić komentarz.' },
+  ],
+  answers: [
+    ...['Ewa Nowak', 'Piotr Lis', 'Marta Zając'].map((name, i) => ({ post: 2, email: `${i}@example.com`, kind: 'vote', value: String(i % 2), name, at: NOW - 3600 * (i + 2) })),
+    ...['Ewa Nowak', 'Piotr Lis'].map((name, i) => ({ post: 2, email: `${i}@example.com`, kind: 'reaction', value: 'up', name, at: NOW - 3600 * (i + 2) })),
+  ],
+  comments: [
+    { id: 1, post: 2, email: '0@example.com', name: 'Ewa Nowak', body: 'Świetny pomysł, przyda się przed końcem semestru.', at: NOW - 7200 },
+    { id: 2, post: 2, email: ME.email, name: SIGNED, body: 'Dzięki! Wejdzie w następnej wersji.', at: NOW - 3600 },
+  ],
+};
+
+/** `/api/blog…` and `/api/admin/blog…` as blog.rs answers them. */
+function blog(route, method, body) {
+  const admin = route.startsWith('admin/');
+  const [, id, what, comment] = route.replace('admin/', '').split('/');
+  const post = BLOG.posts.find((p) => String(p.id) === id);
+  const at = Math.floor(Date.now() / 1000);
+  const own = (p, kind) => BLOG.answers.find((a) => a.post === p.id && a.email === ME.email && a.kind === kind)?.value ?? null;
+  const count = (p, kind, value) => BLOG.answers.filter((a) => a.post === p.id && a.kind === kind && a.value === value).length;
+  const comments = (p) => BLOG.comments.filter((c) => c.post === p.id);
+  const fields = ({ id, title, body, question, options, created, updated }) => ({ id, title, body, question, options, created, updated });
+  if (route === 'blog')
+    return reply(200, {
+      posts: BLOG.posts.map((p) => ({
+        ...fields(p), votes: p.options.map((_, i) => count(p, 'vote', String(i))), reactions: { up: count(p, 'reaction', 'up'), down: count(p, 'reaction', 'down') },
+        vote: own(p, 'vote') === null ? null : Number(own(p, 'vote')), reaction: own(p, 'reaction'),
+        comments: comments(p).map((c) => ({ id: c.id, body: c.body, at: c.at, own: c.email === ME.email, admin: c.email === ME.email, name: c.name })),
+      })),
+    });
+  if (route === 'admin/blog' && method === 'GET')
+    return reply(200, {
+      posts: BLOG.posts.map((p) => ({
+        ...fields(p), answers: BLOG.answers.filter((a) => a.post === p.id).map(({ kind, value, name, at }) => ({ kind, value, name, at })),
+        comments: comments(p).map(({ id, name, body, at }) => ({ id, name, body, at })),
+      })),
+    });
+  if (admin && method !== 'DELETE') {
+    const p = { title: String(body.title ?? ''), body: String(body.body ?? ''), question: String(body.question ?? ''), options: body.question ? (body.options ?? []).map(String) : [] };
+    if (!p.title.trim() || (p.question && (p.options.length < 2 || p.options.length > 10))) return reply(400, { error: 'bad_request' });
+    if (method === 'POST') return BLOG.posts.unshift({ ...p, id: BLOG.next, created: at, updated: at }), reply(200, { id: BLOG.next++ });
+    if (!post) return reply(404, { error: 'no_post' });
+    if (p.options.join('\n') !== post.options.join('\n')) BLOG.answers = BLOG.answers.filter((a) => a.post !== post.id || a.kind !== 'vote');
+    return Object.assign(post, p, { updated: at }), reply(204);
+  }
+  if (!post) return reply(404, { error: 'no_post' });
+  const drop = (keep) => ((BLOG.answers = BLOG.answers.filter(keep)), (BLOG.comments = BLOG.comments.filter(keep)), reply(204));
+  if (admin) return (BLOG.posts = BLOG.posts.filter((p) => p !== post)), drop((x) => x.post !== post.id);
+  if (what === 'comments' && method === 'DELETE') return (BLOG.comments = BLOG.comments.filter((c) => String(c.id) !== comment)), reply(204);
+  if (what === 'comments') {
+    if (!String(body.body ?? '').trim()) return reply(400, { error: 'bad_request' });
+    BLOG.comments.push({ id: ++BLOG.comment, post: post.id, email: ME.email, name: SIGNED, body: body.body.trim(), at });
+    return reply(200, { id: BLOG.comment });
+  }
+  BLOG.answers = BLOG.answers.filter((a) => a.post !== post.id || a.email !== ME.email || a.kind !== body.kind);
+  if (body.value != null) BLOG.answers.push({ post: post.id, email: ME.email, kind: body.kind, value: String(body.value), name: SIGNED, at });
+  return reply(204);
+}
+
 const reply = (status, body) =>
   status === 204 ? new Response(null, { status }) : new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 const list = (key, items) => ({ [key]: items });
@@ -536,6 +605,7 @@ export function answer(path, init = {}) {
     ACCESS.emails = ACCESS.emails.filter((e) => e.email !== decodeURIComponent(route.split('/')[2]));
     return reply(200, ACCESS);
   }
+  if (/^(admin\/)?blog(\/|$)/.test(route)) return blog(route, method, body);
   const [kind, login, ...rest] = route.split('/');
   if (!Object.hasOwn(STUDENTS, decodeURIComponent(login ?? ''))) return reply(404, { error: 'not_found' });
   if (!accounts.has(login)) accounts.set(login, build(login));

@@ -1,5 +1,5 @@
 <script>
-  import { api, post, session, net, clock, lookup, clearApiCache, inbox, update, drafts, DEMO } from './api.svelte.js';
+  import { api, post, session, net, clock, lookup, clearApiCache, inbox, blogNews, refreshBlog, update, drafts, DEMO } from './api.svelte.js';
   import { tick } from 'svelte';
   import { refreshUnread } from './webmail.js';
   import { initials, fmtUnix, alias, mail, schoolYear, holidays, parse, glide } from './util.js';
@@ -19,6 +19,8 @@
   import Teachers from './Teachers.svelte';
   import Topics from './Topics.svelte';
   import Access from './Access.svelte';
+  import Blog from './Blog.svelte';
+  import Cms from './Cms.svelte';
   import Push from './Push.svelte';
   import Settings from './Settings.svelte';
   import Activity from './Activity.svelte';
@@ -42,9 +44,11 @@
     zachowanie: { label: t('Zachowanie'), icon: 'smile', view: Behaviour },
     nauczyciele: { label: t('Klasa i nauczyciele'), icon: 'users', view: Teachers },
     // `global` pages are about the signed-in person, not about one student.
+    blog: { label: t('Blog'), icon: 'chat', view: Blog, global: true },
     powiadomienia: { label: t('Powiadomienia'), icon: 'bell', view: Push, global: true },
     ustawienia: { label: t('Ustawienia'), icon: 'sliders', view: Settings, global: true },
     dostep: { label: t('Dostęp do aplikacji'), icon: 'key', view: Access, global: true, admin: true },
+    cms: { label: t('CMS'), icon: 'pencil', view: Cms, global: true, admin: true },
     prywatnosc: { label: t('Prywatność'), icon: 'eye', view: Privacy, global: true },
   };
   const TABS = ['start', 'oceny', 'plan', 'wiadomosci'];
@@ -201,6 +205,12 @@
     if (l) refreshUnread(l);
   });
 
+  // Only at start and on a refresh: the list carries every post's text, too much to fetch on each page change.
+  $effect(() => {
+    clock.tick;
+    if (session.me) refreshBlog();
+  });
+
   // Devices are forgotten by the server with the last session; an existing subscription is sent again after sign-in.
   $effect(() => {
     if (session.me?.push) syncPush(session.me.push).catch(() => {});
@@ -247,6 +257,7 @@
             <Icon name={PAGES[p].icon} size={18} />
             <span class="grow">{PAGES[p].label}</span>
             {#if p === 'wiadomosci' && inbox.unread}<span class="badge">{inbox.unread}</span>{/if}
+            {#if p === 'blog' && blogNews.count}<span class="badge">{blogNews.count}</span>{/if}
           </a>
         {/each}
       </nav>
@@ -308,8 +319,8 @@
         {#if more.includes(route.page) && !route.arg}
           <p><a class="back" href="#/wiecej"><Icon name="left" size={18} />{t('Więcej')}</a></p>
         {/if}
-        <!-- A message and the form name themselves, under their own way back. -->
-        {#if route.page !== 'start' && !(route.page === 'wiadomosci' && route.arg)}
+        <!-- A message, the form, a blog post and its answers name themselves, under their own way back. -->
+        {#if route.page !== 'start' && !(['wiadomosci', 'blog', 'cms'].includes(route.page) && route.arg)}
           <!-- Keyed so a new page's title eases in with the rest of it. -->
           {#key route.page}
             <h1 class="title" tabindex="-1">{route.page === 'wiecej' ? t('Więcej') : PAGES[route.page].label}</h1>
@@ -326,6 +337,7 @@
                     <a href="#/{p}">
                       <span class="tile"><Icon name={PAGES[p].icon} size={20} /></span>
                       <span class="grow">{PAGES[p].label}</span>
+                      {#if p === 'blog' && blogNews.count}<span class="badge">{blogNews.count}</span>{/if}
                       <span class="chev"><Icon name="right" size={18} /></span>
                     </a>
                   </li>
@@ -359,6 +371,7 @@
           <span class="tab-icon">
             <Icon name={p === 'wiecej' ? 'grid' : PAGES[p].icon} size={22} />
             {#if p === 'wiadomosci' && inbox.unread}<span class="badge">{inbox.unread}</span>{/if}
+            {#if p === 'wiecej' && blogNews.count}<span class="badge">{blogNews.count}</span>{/if}
           </span>
           {p === 'wiecej' ? t('Więcej') : PAGES[p].label}
         </a>

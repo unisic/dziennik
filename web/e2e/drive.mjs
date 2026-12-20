@@ -160,12 +160,13 @@ const weekday = !(await js(`[0,6].includes(new Date().getDay())`));
 const friday = (await js(`new Date().getDay()`)) === 5;
 await until(`document.querySelectorAll('.news a').length === 3`);
 const news = await rows('.news a');
-check('start: what is new as links into its pages, nothing at zero, lessons left to the day panel', JSON.stringify(news) === JSON.stringify(['1 nowa wiadomość', '1 nowa ocena']) &&
+check('start: what is new as links into its pages, nothing at zero, lessons left to the day panel', JSON.stringify(news) === JSON.stringify(['1 nowa wiadomość', '1 nowa ocena', '2 nowe wpisy na blogu']) &&
   (await js(`document.querySelector('.news a').getAttribute('href')`)) === '#/wiadomosci', news);
 const feed = await rows('.panels .feed li');
 check('start: activity shows edits and removals, a changed grade with its value, unknown kinds left out', feed.length === 5 && /^4\+ Zmieniona ocenaMatematyka \d+ min$/.test(feed[0]) && feed[1].startsWith('Nowy wpis we frekwencjiNieobecność · Fizyka · lekcja 2 ') &&
   feed[2].startsWith('Usunięta ocena ') && feed[3].startsWith('Zmiana w planie lekcji ') && feed[4].startsWith('Nowa wiadomość '), feed);
-check('start: unread count on the messages tab', JSON.stringify(await text('nav.tabs a[href="#/wiadomosci"] .badge')) === '["1"]' && (await text('nav.tabs .badge')).length === 1, await text('nav.tabs .badge'));
+check('start: unread count on the messages tab, new blog posts on "Więcej"', JSON.stringify(await text('nav.tabs a[href="#/wiadomosci"] .badge')) === '["1"]' &&
+  JSON.stringify(await text('nav.tabs a[href="#/wiecej"] .badge')) === '["2"]' && (await text('nav.tabs .badge')).length === 2, await text('nav.tabs .badge'));
 const firstH2 = (await text('main section h2'))[0];
 check('start: next lesson day', (await js(`[0,6].includes(new Date().getDay())`)) ? firstH2 !== 'Dziś' : firstH2 === 'Dziś', firstH2);
 check('start: lessons listed', start.includes('Matematyka') && /sala\s104/.test(start), start);
@@ -461,7 +462,7 @@ await shot('4-excuse-message');
 
 await go('#/wiecej', `document.querySelectorAll('.menu a').length > 0`);
 const menu = await text('.menu a');
-check('more: menu', menu.length === 13 && menu[0] === 'Frekwencja' && menu.includes('Aktywność') && !menu.some((m) => m.startsWith('Wiadomości')) && menu.includes('Tematy lekcji') && menu.includes('Powiadomienia') && menu.includes('Ustawienia') && menu.includes('Dostęp do aplikacji') && menu.includes('Prywatność'), menu);
+check('more: menu', menu.length === 15 && JSON.stringify(await text('.menu a[href="#/blog"] .badge')) === '["2"]' && menu.includes('CMS') && menu[0] === 'Frekwencja' && menu.includes('Aktywność') && !menu.some((m) => m.startsWith('Wiadomości')) && menu.includes('Tematy lekcji') && menu.includes('Powiadomienia') && menu.includes('Ustawienia') && menu.includes('Dostęp do aplikacji') && menu.includes('Prywatność'), menu);
 check('more: tab current', (await text('nav.tabs a[aria-current=page]'))[0]?.endsWith('Więcej'));
 check('install: no button until the browser offers the app', !(await js(hasButton('Zainstaluj aplikację'))));
 await js(`(() => { const e = new Event('beforeinstallprompt', { cancelable: true }); e.prompt = () => (window.__asked = true); e.userChoice = Promise.resolve({ outcome: 'accepted' }); window.__prevented = !dispatchEvent(e); })()`);
@@ -769,8 +770,8 @@ const feedRows = await rows('main .access li');
 check('push: feed state per student', feedRows[0]?.startsWith('Jan Testowy Sprawdzono 9 lis 2025') && feedRows[1] === 'Ala Testowa Sesja Librusa wygasła. Zaloguj ponownie' &&
   (await js(`[...document.querySelectorAll('main .access li:nth-child(2) button')].map((b) => b.textContent.trim()).join()`)) === 'Zaloguj ponownie', feedRows);
 const pushKinds = await js(`[...document.querySelectorAll('main label.check')].map((l) => (l.querySelector('input').checked ? '+' : '-') + l.textContent.trim())`);
-check('push: kinds of message, as the server keeps them for this device', pushKinds.length === 12 && pushKinds[0] === "+Oceny" && pushKinds[9] === "+Szczęśliwy numerek" && pushKinds[10].startsWith("-Przerwy") &&
-  pushKinds[11].startsWith('-Nie wysyłaj w'), pushKinds);
+check('push: kinds of message, as the server keeps them for this device', pushKinds.length === 13 && pushKinds[0] === "+Oceny" && pushKinds[9] === "+Szczęśliwy numerek" && pushKinds[10].startsWith("-Przerwy") &&
+  pushKinds[11] === '+Blog: głosy, reakcje i komentarze' && pushKinds[12].startsWith('-Nie wysyłaj w'), pushKinds);
 await shot('17-push');
 await clickText('main label.check', 'Szczęśliwy numerek');
 await until(`fetch('/__log').then((r) => r.json()).then((l) => l.some((x) => x.startsWith('PUT /api/push')))`);
@@ -822,13 +823,93 @@ await js(`document.querySelector('main .access button').click()`);
 await until(`document.querySelectorAll('main .access li').length === 2`);
 check('access: address removed', (await log()).includes('DELETE /api/admin/emails/nowy%40example.com') && !(await mainText()).includes('nowy@example.com'), await rows('main .access li'));
 
+// The blog: an admin reads, votes, reacts and comments with names in view, then writes and edits in the CMS.
+await go('#/blog', `document.querySelectorAll('main .posts li').length === 2`);
+const listed = await rows('main .posts li');
+check('blog: posts newest first, the poll flagged as waiting for the vote', listed[0].startsWith('Kalkulator frekwencji') && listed[0].includes('ankieta czeka na Twój głos') &&
+  listed[1].startsWith('Witamy na blogu') && (await js(`!!document.querySelector('main a[href="#/cms"]')`)), listed);
+await go('#/start', `document.querySelectorAll('.news a').length > 0`);
+await sleep(300);
+check('blog: once listed, its posts are no longer news on the start page nor on the badge', !(await js(`!!document.querySelector('.news a[href="#/blog"]')`)) &&
+  !(await js(`!!document.querySelector('nav.tabs a[href="#/wiecej"] .badge')`)), await rows('.news a'));
+await go('#/blog/2', `!!document.querySelector('main .post .markdown h4')`);
+check('blog: the post in Markdown, outside links in a new tab', (await text('main .post .markdown h4'))[0] === 'Co to jest' && (await text('main .post .markdown strong'))[0] === 'ile lekcji' &&
+  (await js(`document.querySelectorAll('main .post .markdown li').length`)) === 2 && (await js(`document.querySelector('main .post .markdown a').target`)) === '_blank');
+check('blog: an admin sees who commented', JSON.stringify(await text('main .comments strong')) === JSON.stringify(['Ala Testowa', 'Anna Testowa']), await text('main .comments strong'));
+await js(`document.querySelectorAll('main .poll .options button')[1].click()`);
+await until(`document.querySelectorAll('main .poll .results li').length === 3`);
+const results = await rows('main .poll .results li');
+check('blog: a vote shows the results, own answer marked', (await log()).includes('POST /api/blog/2/answer {"kind": "vote", "value": 1}') && results[0].startsWith('Tak 1') &&
+  results[1].startsWith('Nie · Twój głos 1') && (await js(`document.querySelectorAll('main .poll .share.mine').length`)) === 1, results);
+await js(`document.querySelector('main .reactions button').click()`);
+await until(`document.querySelector('main .reactions button').getAttribute('aria-pressed') === 'true'`);
+check('blog: a reaction counts and stays pressed', (await log()).includes('POST /api/blog/2/answer {"kind": "reaction", "value": "up"}') &&
+  (await text('main .reactions button'))[0] === '2', await text('main .reactions button'));
+// The mock logs a POST body as Python's json.dumps writes it, non-ASCII escaped.
+const blogBodies = async (path) => (await log()).filter((l) => l.startsWith(`POST ${path} `)).map((l) => JSON.parse(l.slice(path.length + 6)));
+await setField('main form.comment textarea', 'Też chcę');
+await js(`document.querySelector('main form.comment').requestSubmit()`);
+await until(`document.querySelectorAll('main .comments li').length === 3`);
+check('blog: a comment is added and the field cleared', (await blogBodies('/api/blog/2/comments')).some((b) => b.body === 'Też chcę') &&
+  (await js(`document.querySelector('main form.comment textarea').value`)) === '', await rows('main .comments li'));
+await shot('27-blog-post');
+dialog.accept = true;
+await js(`[...document.querySelectorAll('main .comments li')].at(-1).querySelector('button').click()`);
+await until(`document.querySelectorAll('main .comments li').length === 2`);
+check('blog: own comment deleted after asking', dialog.text === 'Usunąć ten komentarz?' && (await log()).includes('DELETE /api/blog/2/comments/3'));
+
+await go('#/cms', `document.querySelectorAll('main .posts li').length === 2`);
+await clickText('main button', 'Nowy wpis');
+await until(`!!document.querySelector('main .editor')`);
+const md = `${out}/wpis.md`;
+await writeFile(md, '# Z pliku\n\nTo jest **treść** wpisu.\n');
+const { root } = await send('DOM.getDocument');
+const { nodeId } = await send('DOM.querySelector', { nodeId: root.nodeId, selector: 'main .editor .file input' });
+await send('DOM.setFileInputFiles', { nodeId, files: [md] });
+await until(`document.querySelector('main .editor input').value === 'Z pliku'`);
+await rm(md);
+check('cms: a .md file fills the title from its heading and the text, previewed', (await js(`document.querySelector('main .editor textarea').value`)).includes('**treść**') &&
+  (await text('main .preview .markdown strong'))[0] === 'treść', await js(`document.querySelector('main .editor textarea').value`));
+await setField('main .editor input[placeholder]', 'Podoba się?');
+await until(`document.querySelectorAll('main .editor textarea').length === 2`);
+await js(`(() => { const el = document.querySelectorAll('main .editor textarea')[1]; el.value = 'Tak'; el.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+await js(`document.querySelector('main .editor').requestSubmit()`);
+await until(`!!document.querySelector('main .editor [role=alert]')`);
+check('cms: a poll with one answer is refused before sending', (await text('main .editor [role=alert]'))[0] === 'Ankieta potrzebuje od 2 do 10 odpowiedzi.' &&
+  !(await log()).some((l) => l.startsWith('POST /api/admin/blog')));
+await js(`(() => { const el = document.querySelectorAll('main .editor textarea')[1]; el.value = 'Tak\\n\\n Nie '; el.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+await js(`document.querySelector('main .editor').requestSubmit()`);
+await until(`location.hash === '#/cms/3' && !document.querySelector('main .editor')`);
+const published = await blogBodies('/api/admin/blog');
+check('cms: published with its poll, then shown', JSON.stringify(published) === JSON.stringify([{ body: 'To jest **treść** wpisu.\n', options: ['Tak', 'Nie'], question: 'Podoba się?', title: 'Z pliku' }]) &&
+  (await text('main h1'))[0] === 'Z pliku', published);
+dialog.accept = true;
+await clickText('main button', 'Usuń wpis');
+await until(`location.hash === '#/cms' && document.querySelectorAll('main .posts li').length === 2`);
+check('cms: a post deleted after asking, back to the list', dialog.text.startsWith('Usunąć wpis „Z pliku”') && (await log()).includes('DELETE /api/admin/blog/3'));
+await go('#/cms/2', `document.querySelectorAll('main .answers small').length > 0`);
+const signed = await text('main .answers small');
+check('cms: every answer and comment signed', signed.some((s) => s.includes('Ala Testowa')) && signed.some((s) => s.includes('Anna Testowa')) &&
+  JSON.stringify(await text('main .comments strong')) === JSON.stringify(['Ala Testowa', 'Anna Testowa']), signed);
+await shot('28-cms');
+await clickText('main button', 'Edytuj');
+await until(`document.querySelector('main .editor input')?.value === 'Kalkulator frekwencji'`);
+await setField('main .editor input', 'Kalkulator nieobecności');
+await js(`document.querySelector('main .editor').requestSubmit()`);
+await until(`!document.querySelector('main .editor')`);
+check('cms: an edit keeps the poll and its votes', (await log()).some((l) => l.startsWith('PUT /api/admin/blog/2 ') && l.includes('"Kalkulator nieobecności"')) &&
+  (await text('main h1'))[0] === 'Kalkulator nieobecności' && (await js(`document.querySelectorAll('main .answers small').length`)) > 0, await text('main h1'));
+
 await fetch(`${base}/__admin`);
 await send('Page.reload');
 await until(`!!document.querySelector('header.bar select')`);
 await go('#/dostep', `!!document.querySelector('.greeting')`);
 await go('#/wiecej', `document.querySelectorAll('.menu a').length > 0`);
 const plainMenu = await text('.menu a');
-check('access: page and menu entry hidden from non-admins', plainMenu.length === 12 && !plainMenu.includes('Dostęp do aplikacji') && (await log()).filter((l) => l === 'GET /api/admin/emails').length === 1, plainMenu);
+await go('#/blog/2', `document.querySelectorAll('main .comments li').length === 2`);
+check('blog: others see comments unsigned, no CMS link', JSON.stringify(await text('main .comments strong')) === JSON.stringify(['Anonim', 'Ty']) &&
+  !(await js(`!!document.querySelector('main a[href="#/cms"]')`)) && (await js(`document.querySelectorAll('main .comments li button').length`)) === 1, await text('main .comments strong'));
+check('access: page and menu entry hidden from non-admins', plainMenu.length === 13 && !plainMenu.includes('Dostęp do aplikacji') && !plainMenu.includes('CMS') && (await log()).filter((l) => l === 'GET /api/admin/emails').length === 1, plainMenu);
 
 // Among the settings, so that a wide screen, which has no "Więcej", reaches it as well.
 // A grade's color: picked for its value, worn by every grade of it, and back to its own.
