@@ -3509,3 +3509,12 @@ p.actions {
     transition-duration: 0ms;
   }
 }
+
+/* What an activity entry is about, up to two lines; a long remark ends cut. */
+.feed .what {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow-wrap: anywhere;
+}

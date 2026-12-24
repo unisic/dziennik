@@ -163,8 +163,9 @@ const news = await rows('.news a');
 check('start: what is new as links into its pages, nothing at zero, lessons left to the day panel', JSON.stringify(news) === JSON.stringify(['1 nowa wiadomość', '1 nowa ocena', '2 nowe wpisy na blogu']) &&
   (await js(`document.querySelector('.news a').getAttribute('href')`)) === '#/wiadomosci', news);
 const feed = await rows('.panels .feed li');
-check('start: activity shows edits and removals, a changed grade with its value, unknown kinds left out', feed.length === 5 && /^4\+ Zmieniona ocenaMatematyka \d+ min$/.test(feed[0]) && feed[1].startsWith('Nowy wpis we frekwencjiNieobecność · Fizyka · lekcja 2 ') &&
-  feed[2].startsWith('Usunięta ocena3 · Fizyka · Kartkówka ') && /^Zmiana w planie lekcjiMatematyka · lekcja 3 · \d+ \p{L}+ · odwołana /u.test(feed[3]) && feed[4].startsWith('Nowa wiadomość '), feed);
+check('start: activity leads with what each entry is, then what happened, a changed grade with its value, unknown kinds left out', feed.length === 5 && /^4\+ Matematyka Zmieniona ocena \d+ min$/.test(feed[0]) &&
+  /^Nieobecność · Fizyka Nowy wpis we frekwencji · lekcja 2 \d+ \p{L}+$/u.test(feed[1]) && feed[2].startsWith('Fizyka Usunięta ocena · 3 · Kartkówka ') &&
+  /^Odwołana lekcja: Matematyka Zmiana w planie lekcji · \d+ \p{L}+ · lekcja 3 /u.test(feed[3]) && feed[4].startsWith('Nowa wiadomość '), feed);
 check('start: unread count on the messages tab, new blog posts on "Więcej"', JSON.stringify(await text('nav.tabs a[href="#/wiadomosci"] .badge')) === '["1"]' &&
   JSON.stringify(await text('nav.tabs a[href="#/wiecej"] .badge')) === '["2"]' && (await text('nav.tabs .badge')).length === 2, await text('nav.tabs .badge'));
 const firstH2 = (await text('main section h2'))[0];
@@ -741,11 +742,14 @@ check('activity: the whole list on its own page, each entry leading to its view'
 const feedIcons = await js(`[...document.querySelectorAll('main .feed a:has(.tile)')].map((a) => a.querySelector('.tile svg').innerHTML === document.querySelector('.side a[href="#/' + a.getAttribute('href').split('/')[1] + '"] svg')?.innerHTML)`);
 check('activity: an entry without a grade shows the icon of its view, a removal struck through', JSON.stringify(feedIcons) === JSON.stringify([true, false, true, true, true, true]) &&
   (await js(`(() => { const a = document.querySelectorAll('main .feed a:has(.tile)')[1]; return a.textContent.includes('Usunięta') && a.querySelector('.tile svg').innerHTML.startsWith(document.querySelector('.side a[href="#/oceny"] svg').innerHTML); })()`)), feedIcons);
-const term = await js(`[...document.querySelectorAll('main .feed li:last-child small')].map((s) => [s.querySelector('del')?.textContent, s.textContent])`);
-check('activity: an edit lists what it changed, the part before struck out', term.length === 2 && term[1][0] === 'Dział 2' && term[1][1] === 'Dział 2 → Dział 3' &&
-  /^\d+ \p{L}+ → \d+ \p{L}+$/u.test(term[0][1]), term);
-const absence = await js(`[...document.querySelectorAll('main .feed li:nth-child(2) small')].map((s) => s.textContent)`);
-check('activity: a new entry shows what it is', JSON.stringify(absence) === JSON.stringify(['Nieobecność · Fizyka · lekcja 2']), absence);
+const rowsOf = await js(`[...document.querySelectorAll('main .feed li')].map((li) => [li.querySelector('.what').textContent, li.querySelector('small')?.textContent ?? null, li.querySelector('small del')?.textContent ?? null])`);
+check('activity: the whole list by day, the newest first', JSON.stringify(await text('main .day-group h3')).startsWith('["Dziś",') && (await js(`document.querySelectorAll('main .day-group').length`)) === 7, await text('main .day-group h3'));
+check('activity: an edit names what it is and says what it changed, the part before struck out', rowsOf[6][0] === 'Sprawdzian · Fizyka' &&
+  /^Zmieniony termin: \d+ \p{L}+ → \d+ \p{L}+, Dział 2 → Dział 3$/u.test(rowsOf[6][1]) && /^\d+ \p{L}+$/u.test(rowsOf[6][2]), rowsOf[6]);
+check('activity: a new entry leads with what it is', JSON.stringify(rowsOf[1]) === JSON.stringify(['Nieobecność · Fizyka', 'Nowy wpis we frekwencji · lekcja 2', null]), rowsOf[1]);
+check('activity: a removal says what was removed, a plan change what happened to the lesson', JSON.stringify(rowsOf[2]) === JSON.stringify(['Fizyka', 'Usunięta ocena · 3 · Kartkówka', null]) &&
+  rowsOf[3][0] === 'Odwołana lekcja: Matematyka' && /^Zmiana w planie lekcji · \d+ \p{L}+ · lekcja 3$/u.test(rowsOf[3][1]), rowsOf.slice(2, 4));
+check('activity: an entry the server knows nothing more of is titled by what happened', JSON.stringify(rowsOf[4]) === JSON.stringify(['Nowa wiadomość', null, null]), rowsOf[4]);
 await shot('23-activity');
 
 await go('#/tematy', `document.querySelectorAll('main section').length > 0`);

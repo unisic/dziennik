@@ -214,13 +214,52 @@ const NEWS = {
 
 /** A part of an activity entry's detail as it reads: a "2026-11-14" date as the app shows dates. */
 const part = (p) => (p == null ? '' : /^\d{4}-\d{2}-\d{2}$/.test(p) ? fmtDate(p) : String(p));
+/** "lekcja 3" as the server keeps it, in the app's language. */
+const lesson = (s) => {
+  const no = /^lekcja (\d+)$/.exec(s ?? '')?.[1];
+  return no ? t('lekcja {no}', { no }) : s;
+};
+const span = (from, to) => (to ? `${part(from)}–${part(to)}` : from);
+const MOVED = {
+  odwołana: (subject) => t('Odwołana lekcja: {subject}', { subject }),
+  przeniesiona: (subject) => t('Przeniesiona lekcja: {subject}', { subject }),
+  zastępstwo: (subject) => t('Zastępstwo: {subject}', { subject }),
+  zmieniona: (subject) => t('Zmiana lekcji: {subject}', { subject }),
+};
+const YEAR = { śródroczna: t('śródroczna'), roczna: t('roczna'), 'proponowana śródroczna': t('proponowana śródroczna'), 'proponowana roczna': t('proponowana roczna') };
+const graded = ([value, subject, category], chip) => [[subject], [chip ? null : value, category]];
+/**
+ * What an entry is about (its title) and the rest of what is known of it, by kind, from the parts the server keeps
+ * (watch.rs `details`, in that order). `chip` says the grade's value already shows in its chip.
+ */
+const SHOW = {
+  ...Object.fromEntries([...SYSTEMS.map((s) => s.path), 'PartialDescriptiveGrades'].map((p) => [p, graded])),
+  Attendances: ([type, subject, no, date]) => [[type, subject], [date, lesson(no)]],
+  Notes: ([category, text]) => [[text], [category]],
+  Messages: ([sender, subject]) => [[subject], [sender]],
+  SchoolNotices: ([subject]) => [[subject], []],
+  HomeWorkAssignments: ([topic, due]) => [[topic], [due && t('do {date}', { date: part(due) })]],
+  HomeWorks: ([category, subject, date, no, content]) => [[category, subject], [date, lesson(no), content]],
+  'Calendars/Substitutions': ([was, no, date, what, then]) => [
+    [was && (MOVED[what] ?? MOVED.zmieniona)(was)],
+    [date, lesson(no), then && (what === 'przeniesiona' ? t('na {date}', { date: part(then) }) : t('w zamian: {subject}', { subject: then }))],
+  ],
+  ParentTeacherConferences: ([name, date, time, topic]) => [[name || t('Wywiadówka')], [date, time, topic]],
+  'Calendars/ClassFreeDays': ([who, from, to]) => [[who || t('Dzień wolny klasy')], [span(from, to)]],
+  'Calendars/SchoolFreeDays': ([who, from, to]) => [[who || t('Dzień wolny')], [span(from, to)]],
+  'Calendars/TeacherFreeDays': ([who, from, to]) => [[who && t('Nieobecność nauczyciela: {who}', { who })], [span(from, to)]],
+  BehaviourGrades: ([value, year]) => [[value], [YEAR[year] ?? year]],
+  'BehaviourGrades/Points': ([value, category, date]) => [[category], [value, date]],
+};
+const joined = (parts) => parts.map(part).filter(Boolean).join(' · ');
 
 /**
  * What changed for the student, newest first, as the server collected it from the Librus change feed:
- * [{ key, at, text, page, grade, detail, changes }]. A new or changed grade that still exists comes with its value and
- * subject. `detail` is what the entry was right after the change ("Sprawdzian · Fizyka · 18 lis"), and for an edit
- * whose previous state the server still holds, `changes` lists what the edit changed as [before, after], either one
- * empty when the part was missing.
+ * [{ key, at, day, text, title, rest, page, grade, gone, changes }]. `title` says what the entry is about ("Sprawdzian ·
+ * Fizyka", the subject of a message), `text` what happened to it ("Zmieniony termin"), `rest` the other parts known of
+ * it. A new or changed grade that still exists comes with its value. For an edit whose previous state the server still
+ * holds, `changes` lists what the edit changed as [before, after], either one empty when the part was missing. An
+ * entry the server knows nothing more of is titled by what happened.
  */
 export async function activity(login) {
   const [{ entries }, marks, me] = await Promise.all([
@@ -235,13 +274,16 @@ export async function activity(login) {
     const words = NEWS[e.kind];
     if (!words) return [];
     const [text, page] = [words[['Add', 'Edit', 'Delete'].indexOf(e.change)], words[3]];
+    if (!text) return [];
     // A new message opens itself.
     const one = paid && e.kind === 'Messages' && e.change === 'Add' && /^\d+$/.test(e.resource);
-    const detail = (e.detail ?? []).map(part).filter(Boolean).join(' · ');
+    const grade = marks.get(`${e.kind}/${e.resource}`);
+    const [title, rest] = e.detail && SHOW[e.kind] ? SHOW[e.kind](e.detail, Boolean(grade)).map(joined) : [grade?.name ?? '', ''];
     const changes = e.was ? (e.detail ?? []).map((p, j) => [part(e.was[j]), part(p)]).filter(([was, now]) => was !== now) : [];
-    return text
-      ? [{ key: `${e.at}/${i}`, at: e.at, text, gone: e.change === 'Delete', page: one ? `${page}/${e.resource}` : page, grade: marks.get(`${e.kind}/${e.resource}`), detail, changes }]
-      : [];
+    return [{
+      key: `${e.at}/${i}`, at: e.at, day: iso(new Date(e.at * 1000)), text, title: title || text, rest: title ? rest : '', page: one ? `${page}/${e.resource}` : page,
+      grade, gone: e.change === 'Delete', changes,
+    }];
   });
 }
 

@@ -355,7 +355,11 @@ function build(login) {
   const moved = on(next)[2];
   const activity = [
     ...recent.slice(0, 3).map((g) => ({ at: unix(g.AddDate.slice(0, 10), g.AddDate.slice(11, 16)), kind: 'Grades', change: 'Add', resource: String(g.Id), detail: graded(g) })),
-    { at: NOW - 86400 * 2, kind: 'Grades', change: 'Edit', resource: String(recent[Math.min(8, recent.length - 1)].Id), detail: graded(recent[Math.min(8, recent.length - 1)]) },
+    // A grade corrected: the value before and after.
+    (() => {
+      const g = recent[Math.min(8, recent.length - 1)];
+      return { at: NOW - 86400 * 2, kind: 'Grades', change: 'Edit', resource: String(g.Id), detail: graded(g), was: [g.Grade === '3' ? '2' : '3', ...graded(g).slice(1)] };
+    })(),
     ...messages.filter((m) => m.unread).map((m) => ({ at: m.at, kind: 'Messages', change: 'Add', resource: m.Id, detail: [`${person(m.from).FirstName} ${person(m.from).LastName}`, m.subject] })),
     { at: unix(ago(3), '08:50'), kind: 'Attendances', change: 'Add', resource: `${ago(3)}/1`, detail: ['Spóźnienie', SUBJECTS[on(ago(3))[0] - 1]?.Name, 'lekcja 1', ago(3)] },
     ...(moved ? [{ at: NOW - 86400, kind: 'Calendars/Substitutions', change: 'Add', resource: String(lessonOf(moved)), detail: [SUBJECTS[moved - 1].Name, 'lekcja 3', next, 'odwołana', null] }] : []),
