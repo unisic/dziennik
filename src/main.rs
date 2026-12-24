@@ -385,8 +385,12 @@ async fn activity(State(app): Shared, headers: HeaderMap, Path(login): Path<Stri
         .into_iter()
         .rev()
         .map(|(at, kind, change, resource, detail)| {
-            let detail: Value = serde_json::from_str(&detail).unwrap_or(Value::Null);
             let key = (kind.clone(), resource.clone());
+            // Something deleted cannot be read any more: it is what the list last knew of it.
+            let detail = match serde_json::from_str(&detail).unwrap_or(Value::Null) {
+                Value::Null if change == "Delete" => last.get(&key).cloned().unwrap_or(Value::Null),
+                d => d,
+            };
             let was = if change == "Edit" { last.get(&key).cloned() } else { None };
             if !detail.is_null() {
                 last.insert(key, detail.clone());
@@ -1117,6 +1121,11 @@ mod tests {
         assert_eq!(entries[0]["was"], Value::Null, "nothing known before entry 6");
         assert_eq!((entries[1]["detail"].clone(), entries[1]["was"].clone()), (parts(term("2026-11-18")), parts(term("2026-11-14"))));
         assert_eq!(entries[3]["was"], Value::Null, "a new entry has nothing before it");
+        // Something deleted is what the list last knew of it.
+        app.store.add_activity("user@x.pl", "1u", &[("HomeWorks", "Delete", "4", String::new()), ("HomeWorks", "Delete", "9", String::new())]).unwrap();
+        let res = http.get(format!("{base}/api/activity/1u")).header(header::COOKIE, format!("sid={user}")).send().await.unwrap();
+        let entries = res.json::<Value>().await.unwrap()["entries"].clone();
+        assert_eq!((entries[0]["detail"].clone(), entries[1]["detail"].clone()), (Value::Null, parts(term("2026-11-18"))));
 
         assert_eq!(ask(Method::DELETE, "/api/me", "0000", None).await, refused(401, "unauthorized"));
         // The privacy notice and the build's state are read before signing in.

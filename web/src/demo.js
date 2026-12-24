@@ -349,13 +349,17 @@ function build(login) {
   );
 
   const recent = grades.filter((g) => g.Category.Id < 8).sort((p, q) => q.AddDate.localeCompare(p.AddDate));
+  // What the server keeps of each entry (watch.rs `details`), so every line says what it is.
+  const graded = (g) => [g.Grade, SUBJECTS[g.Subject.Id - 1].Name, CATEGORIES.find((c) => c.Id === g.Category.Id).Name];
+  const person = (id) => USERS.find((u) => u.Id === id);
+  const moved = on(next)[2];
   const activity = [
-    ...recent.slice(0, 3).map((g) => ({ at: unix(g.AddDate.slice(0, 10), g.AddDate.slice(11, 16)), kind: 'Grades', change: 'Add', resource: String(g.Id) })),
-    { at: NOW - 86400 * 2, kind: 'Grades', change: 'Edit', resource: String(recent[Math.min(8, recent.length - 1)].Id) },
-    ...messages.filter((m) => m.unread).map((m) => ({ at: m.at, kind: 'Messages', change: 'Add', resource: m.Id })),
-    { at: unix(ago(3), '08:50'), kind: 'Attendances', change: 'Add', resource: `${ago(3)}/1` },
-    { at: NOW - 86400, kind: 'Timetables', change: 'Edit', resource: String(lessonOf(on(next)[2])) },
-    { at: NOW - 86400 * 3, kind: 'HomeWorks', change: 'Add', resource: String(tests[0].Id) },
+    ...recent.slice(0, 3).map((g) => ({ at: unix(g.AddDate.slice(0, 10), g.AddDate.slice(11, 16)), kind: 'Grades', change: 'Add', resource: String(g.Id), detail: graded(g) })),
+    { at: NOW - 86400 * 2, kind: 'Grades', change: 'Edit', resource: String(recent[Math.min(8, recent.length - 1)].Id), detail: graded(recent[Math.min(8, recent.length - 1)]) },
+    ...messages.filter((m) => m.unread).map((m) => ({ at: m.at, kind: 'Messages', change: 'Add', resource: m.Id, detail: [`${person(m.from).FirstName} ${person(m.from).LastName}`, m.subject] })),
+    { at: unix(ago(3), '08:50'), kind: 'Attendances', change: 'Add', resource: `${ago(3)}/1`, detail: ['Spóźnienie', SUBJECTS[on(ago(3))[0] - 1]?.Name, 'lekcja 1', ago(3)] },
+    ...(moved ? [{ at: NOW - 86400, kind: 'Calendars/Substitutions', change: 'Add', resource: String(lessonOf(moved)), detail: [SUBJECTS[moved - 1].Name, 'lekcja 3', next, 'odwołana', null] }] : []),
+    { at: NOW - 86400 * 3, kind: 'HomeWorks', change: 'Add', resource: String(tests[0].Id), detail: [TERMS[tests[0].Category.Id - 1], SUBJECTS[tests[0].Subject.Id - 1].Name, back(1), `lekcja ${tests[0].LessonNo}`, tests[0].Content] },
     // A test moved from yesterday: the activity list shows the date before and after.
     {
       at: NOW - 86400 * 2 + 3600,
@@ -365,8 +369,8 @@ function build(login) {
       detail: [TERMS[tests[0].Category.Id - 1], SUBJECTS[tests[0].Subject.Id - 1].Name, tests[0].Date, `lekcja ${tests[0].LessonNo}`, tests[0].Content],
       was: [TERMS[tests[0].Category.Id - 1], SUBJECTS[tests[0].Subject.Id - 1].Name, back(1), `lekcja ${tests[0].LessonNo}`, tests[0].Content],
     },
-    { at: unix(notes[0].Date, '13:00'), kind: 'Notes', change: 'Add', resource: String(notes[0].Id) },
-    { at: unix(back(3), '10:00'), kind: 'SchoolNotices', change: 'Add', resource: '1' },
+    { at: unix(notes[0].Date, '13:00'), kind: 'Notes', change: 'Add', resource: String(notes[0].Id), detail: [['Konkursy', 'Pomoc koleżeńska', 'Przygotowanie do lekcji', 'Zaangażowanie', 'Zachowanie na lekcji'][notes[0].Category.Id - 1], notes[0].Text] },
+    { at: unix(back(3), '10:00'), kind: 'SchoolNotices', change: 'Add', resource: '1', detail: [NOTICES[0].Subject] },
   ].sort((p, q) => q.at - p.at);
 
   const groups = {

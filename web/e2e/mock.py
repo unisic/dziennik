@@ -590,9 +590,11 @@ class H(SimpleHTTPRequestHandler):
                 {"at": now - 600, "kind": "Grades", "change": "Edit", "resource": "2"},
                 {"at": now - 2 * 86400, "kind": "Attendances", "change": "Add", "resource": "5",
                  "detail": ["Nieobecność", "Fizyka", "lekcja 2", None], "was": None},
-                {"at": now - 3 * 86400, "kind": "Grades", "change": "Delete", "resource": "999"},
+                {"at": now - 3 * 86400, "kind": "Grades", "change": "Delete", "resource": "999",
+                 "detail": ["3", "Fizyka", "Kartkówka"], "was": None},
                 {"at": now - 4 * 86400, "kind": "SomethingNew", "change": "Add", "resource": "1"},
-                {"at": now - 5 * 86400, "kind": "Timetables", "change": "Edit", "resource": "8"},
+                {"at": now - 5 * 86400, "kind": "Calendars/Substitutions", "change": "Add", "resource": "8",
+                 "detail": ["Matematyka", "lekcja 3", dt.date.today().isoformat(), "odwołana", None], "was": None},
                 {"at": now - 6 * 86400, "kind": "Messages", "change": "Add", "resource": "11"},
                 {"at": now - 7 * 86400, "kind": "Notes", "change": "Add", "resource": "3"},
                 # A term moved and its scope changed: what the edit changed, set against the entry's previous state.

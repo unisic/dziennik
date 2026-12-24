@@ -252,6 +252,22 @@ fn text(v: &Value) -> Option<String> {
     (!s.is_empty()).then_some(s)
 }
 
+/// The items of a Synergia answer that `wanted` asks for (`details`), with their id and Add or Edit.
+fn picked<'a, 'b>(v: &'a Value, many: &str, one: &str, wanted: &[(&'b str, &'b str)]) -> Vec<(&'a Value, &'b str, &'b str)> {
+    items(v, many, one).into_iter().filter_map(|x| id(&x["Id"]).and_then(|i| wanted.iter().find(|w| w.0 == i)).map(|w| (x, w.0, w.1))).collect()
+}
+
+/// "Anna Nowak" by id of a `Users` answer.
+fn people(v: &Value) -> HashMap<String, String> {
+    items(v, "Users", "User")
+        .into_iter()
+        .filter_map(|u| {
+            let name = [text(&u["FirstName"]), text(&u["LastName"])].into_iter().flatten().collect::<Vec<_>>().join(" ");
+            Some((id(&u["Id"])?, name)).filter(|p| !p.1.is_empty())
+        })
+        .collect()
+}
+
 /// Names by id of a dictionary (subjects, categories); a category may call it CategoryName.
 fn names(v: &Value, many: &str) -> HashMap<String, String> {
     items(v, many, "").into_iter().filter_map(|x| Some((id(&x["Id"])?, text(&x["Name"]).or_else(|| text(&x["CategoryName"]))?))).collect()
@@ -316,9 +332,12 @@ async fn details(app: &App, email: &str, login: &str, changes: &[Change], absent
 
     let systems = [("Grades", "Grades/Categories"), ("PointGrades", "PointGrades/Categories"), ("TextGrades", "Grades/Categories")];
     let graded: Vec<_> = systems.iter().map(|&(kind, dict)| (kind, dict, of(kind))).filter(|s| !s.2.is_empty()).collect();
-    let (attendance, calendar) = (of("Attendances"), of("HomeWorks"));
-    let subjects =
-        if graded.is_empty() && attendance.is_empty() && calendar.is_empty() { HashMap::new() } else { names(&ask("Subjects".into()).await, "Subjects") };
+    let (attendance, calendar, moved) = (of("Attendances"), of("HomeWorks"), of("Calendars/Substitutions"));
+    let subjects = if graded.is_empty() && attendance.is_empty() && calendar.is_empty() && moved.is_empty() {
+        HashMap::new()
+    } else {
+        names(&ask("Subjects".into()).await, "Subjects")
+    };
     let subject = |v: &Value| id(v).and_then(|s| subjects.get(&s).cloned());
 
     for (kind, dict, wanted) in graded {
@@ -390,6 +409,85 @@ async fn details(app: &App, email: &str, login: &str, changes: &[Change], absent
         }
     }
 
+    // A substitution names the lesson as planned (Org*) next to what takes its place.
+    if !moved.is_empty() {
+        let ids: Vec<&str> = moved.iter().map(|c| c.0).collect();
+        for (l, sid, _) in picked(&ask(format!("Calendars/Substitutions/{}", ids.join(","))).await, "Substitutions", "Substitution", &moved) {
+            let org = |k: &str| if l[format!("Org{k}")].is_null() { &l[k] } else { &l[format!("Org{k}")] };
+            let was = subject(&org("Subject")["Id"]);
+            let now = subject(&l["Subject"]["Id"]).filter(|s| Some(s) != was.as_ref());
+            let to = date(&l["Date"]).filter(|d| Some(d) != date(org("Date")).as_ref());
+            let canceled = [&l["IsCancelled"], &l["IsCanceled"]].iter().any(|v| **v == true || **v == "1");
+            // What happens to the lesson, then what it turns into: another day, or another subject.
+            let (what, then, told) = match (&to, &now) {
+                _ if canceled => ("odwołana", None, None),
+                (Some(to), _) => ("przeniesiona", Some(to.clone()), day(&l["Date"], &today).map(|d| format!("na {d}"))),
+                (None, Some(n)) => ("zastępstwo", Some(n.clone()), Some(n.clone())),
+                (None, None) => ("zmieniona", None, None),
+            };
+            let no = text(org("LessonNo")).map(|n| format!("lekcja {n}"));
+            let line = line("Zmiana w planie lekcji", &[was.clone(), no.clone(), day(org("Date"), &today), Some(what.to_string()), told]);
+            put("Calendars/Substitutions", sid, line, vec![was, no, date(org("Date")), Some(what.to_string()), then]);
+        }
+    }
+
+    let meetings = of("ParentTeacherConferences");
+    if !meetings.is_empty() {
+        let ids: Vec<&str> = meetings.iter().map(|c| c.0).collect();
+        for (m, mid, how) in picked(&ask(format!("ParentTeacherConferences/{}", ids.join(","))).await, "ParentTeacherConferences", "ParentTeacherConference", &meetings) {
+            let at = text(&m["Time"]).map(|t| t.chars().take(5).collect::<String>());
+            let told = [text(&m["Name"]), day(&m["Date"], &today), at.clone(), text(&m["Topic"])];
+            put("ParentTeacherConferences", mid, line(&lead(how, "Nowy termin", "Zmieniony termin"), &told), vec![text(&m["Name"]), date(&m["Date"]), at, text(&m["Topic"])]);
+        }
+    }
+
+    for (kind, many, one) in [
+        ("Calendars/ClassFreeDays", "ClassFreeDays", "ClassFreeDay"),
+        ("Calendars/SchoolFreeDays", "SchoolFreeDays", "SchoolFreeDay"),
+        ("Calendars/TeacherFreeDays", "TeacherFreeDays", "TeacherFreeDay"),
+    ] {
+        let wanted = of(kind);
+        if wanted.is_empty() {
+            continue;
+        }
+        let ids: Vec<&str> = wanted.iter().map(|c| c.0).collect();
+        let list = ask(format!("{kind}/{}", ids.join(","))).await;
+        let found = picked(&list, many, one, &wanted);
+        // A teacher's day off names the teacher; the others carry a name of their own.
+        let teachers: Vec<String> = found.iter().filter_map(|f| id(&f.0["Teacher"]["Id"])).take(MAX_LOOKUP).collect();
+        let people = if teachers.is_empty() { HashMap::new() } else { people(&ask(format!("Users/{}", teachers.join(","))).await) };
+        for (d, did, how) in found {
+            let who = text(&d["Name"]).or_else(|| id(&d["Teacher"]["Id"]).and_then(|t| people.get(&t).cloned()));
+            let (from, to) = (date(&d["DateFrom"]), date(&d["DateTo"]).filter(|t| Some(t) != date(&d["DateFrom"]).as_ref()));
+            let told = [who.clone(), day(&d["DateFrom"], &today), to.as_ref().and(day(&d["DateTo"], &today))];
+            put(kind, did, line(&lead(how, "Nowy termin", "Zmieniony termin"), &told), vec![who, from, to]);
+        }
+    }
+
+    let behaviour = of("BehaviourGrades");
+    if !behaviour.is_empty() {
+        let types = names(&ask("BehaviourGrades/Types".into()).await, "Types");
+        for (g, gid, how) in picked(&ask("BehaviourGrades".into()).await, "Grades", "Grade", &behaviour) {
+            let value = id(&g["GradeType"]["Id"]).and_then(|t| types.get(&t).cloned());
+            let year = if g["Semester"] == "1" || g["Semester"] == 1 { "śródroczna" } else { "roczna" };
+            let label = if g["IsProposal"] == "1" || g["IsProposal"] == true { format!("proponowana {year}") } else { year.to_string() };
+            let parts = vec![value, Some(label)];
+            put("BehaviourGrades", gid, line(&lead(how, "Nowa ocena z zachowania", "Zmieniona ocena z zachowania"), &parts), parts);
+        }
+    }
+
+    let points = of("BehaviourGrades/Points");
+    if !points.is_empty() {
+        let cats = names(&ask("BehaviourGrades/Points/Categories".into()).await, "Categories");
+        for (g, pid, how) in picked(&ask("BehaviourGrades/Points".into()).await, "Grades", "Grade", &points) {
+            let value = text(&g["ShortName"]).or_else(|| text(&g["Value"]));
+            let category = id(&g["Category"]["Id"]).and_then(|c| cats.get(&c).cloned());
+            let when = if g["Date"].is_null() { &g["AddDate"] } else { &g["Date"] };
+            let told = [value.clone(), category.clone(), day(when, &today)];
+            put("BehaviourGrades/Points", pid, line(&lead(how, "Nowy wpis z zachowania", "Zmieniony wpis z zachowania"), &told), vec![value, category, date(when)]);
+        }
+    }
+
     let homework = of("HomeWorkAssignments");
     if !homework.is_empty() {
         for h in items(&ask("HomeWorkAssignments".into()).await, "HomeWorkAssignments", "HomeWorkAssignment") {
@@ -412,14 +510,7 @@ async fn details(app: &App, email: &str, login: &str, changes: &[Change], absent
                 senders.push(s);
             }
         }
-        let people = if senders.is_empty() { Value::Null } else { ask(format!("Messages/User/{}", senders.join(","))).await };
-        let people: HashMap<String, String> = items(&people, "Users", "User")
-            .into_iter()
-            .filter_map(|u| {
-                let name = [text(&u["FirstName"]), text(&u["LastName"])].into_iter().flatten().collect::<Vec<_>>().join(" ");
-                Some((id(&u["Id"])?, name)).filter(|p| !p.1.is_empty())
-            })
-            .collect();
+        let people = if senders.is_empty() { HashMap::new() } else { people(&ask(format!("Messages/User/{}", senders.join(","))).await) };
         for m in found {
             let Some(mid) = id(&m["Id"]) else { continue };
             let sender = id(&m["Sender"]["Id"]).and_then(|s| people.get(&s)).cloned();
@@ -771,6 +862,20 @@ mod tests {
             ("GET", "/Grades") => json!({ "Grades": [{ "Id": 20, "Grade": "5", "Subject": { "Id": "5" }, "Category": { "Id": 1 } }] }),
             ("GET", "/Grades/Categories") => json!({ "Categories": [{ "Id": 1, "Name": "Sprawdzian" }] }),
             ("GET", "/Lessons") => json!({ "Lessons": [{ "Id": 3, "Subject": { "Id": 6 } }] }),
+            ("GET", "/Calendars/Substitutions/40,41,42") => json!({ "Substitutions": [
+                { "Id": 40, "OrgSubject": { "Id": 5 }, "OrgLessonNo": "3", "OrgDate": today(), "IsCancelled": true },
+                { "Id": 41, "OrgSubject": { "Id": 5 }, "Subject": { "Id": 6 }, "LessonNo": "4", "OrgDate": today(), "Date": today() },
+                { "Id": 42, "OrgSubject": { "Id": 6 }, "OrgLessonNo": 1, "OrgDate": "2026-12-28", "Date": "2026-12-30" },
+            ] }),
+            ("GET", "/ParentTeacherConferences/50") => json!({ "ParentTeacherConferences": [
+                { "Id": 50, "Name": "Zebranie z rodzicami", "Date": "2026-12-28", "Time": "17:00:00", "Topic": "Oceny" },
+            ] }),
+            ("GET", "/Calendars/TeacherFreeDays/60") => json!({ "TeacherFreeDays": [{ "Id": 60, "Teacher": { "Id": 9 }, "DateFrom": "2026-12-28", "DateTo": "2026-12-29" }] }),
+            ("GET", "/Users/9") => json!({ "Users": [{ "Id": 9, "FirstName": "Anna", "LastName": "Nowak" }] }),
+            ("GET", "/BehaviourGrades/Types") => json!({ "Types": [{ "Id": 1, "Name": "bardzo dobre" }] }),
+            ("GET", "/BehaviourGrades") => json!({ "Grades": [{ "Id": 70, "GradeType": { "Id": 1 }, "Semester": 1, "IsProposal": true }] }),
+            ("GET", "/BehaviourGrades/Points/Categories") => json!({ "Categories": [{ "Id": 2, "Name": "Pomoc koleżeńska" }] }),
+            ("GET", "/BehaviourGrades/Points") => json!({ "Grades": [{ "Id": 80, "ShortName": "+10", "Category": { "Id": 2 }, "Date": "2026-12-22" }] }),
             _ => return StatusCode::NOT_FOUND.into_response(),
         };
         axum::Json(answer).into_response()
@@ -875,6 +980,33 @@ mod tests {
             ],
             "the same news, newest first, with what each entry is"
         );
+        // The plan, meetings, days off and behavior say what they are too.
+        *fx.pending.lock().unwrap() = vec![
+            change(20, "Calendars/Substitutions", 40, "Add"),
+            change(21, "Calendars/Substitutions", 41, "Add"),
+            change(22, "Calendars/Substitutions", 42, "Edit"),
+            change(23, "ParentTeacherConferences", 50, "Add"),
+            change(24, "Calendars/TeacherFreeDays", 60, "Add"),
+            change(25, "BehaviourGrades", 70, "Add"),
+            change(26, "BehaviourGrades/Points", 80, "Add"),
+        ];
+        round(&app, true).await;
+        let mut kept: Vec<(String, String)> = app.store.activity("a@x.pl", "1u").unwrap().into_iter().map(|e| (format!("{}/{}", e.1, e.3), e.4)).collect();
+        kept.retain(|k| !k.0.starts_with("Grades/") && !k.0.starts_with("Attendances/"));
+        kept.sort();
+        let t = breaks::iso(today);
+        assert_eq!(kept, [
+            ("BehaviourGrades/70".to_string(), r#"["bardzo dobre","proponowana śródroczna"]"#.to_string()),
+            ("BehaviourGrades/Points/80".into(), r#"["+10","Pomoc koleżeńska","2026-12-22"]"#.into()),
+            ("Calendars/Substitutions/40".into(), format!(r#"["Matematyka","lekcja 3","{t}","odwołana",null]"#)),
+            ("Calendars/Substitutions/41".into(), format!(r#"["Matematyka","lekcja 4","{t}","zastępstwo","Fizyka"]"#)),
+            ("Calendars/Substitutions/42".into(), r#"["Fizyka","lekcja 1","2026-12-28","przeniesiona","2026-12-30"]"#.into()),
+            ("Calendars/TeacherFreeDays/60".into(), r#"["Anna Nowak","2026-12-28","2026-12-29"]"#.into()),
+            ("ParentTeacherConferences/50".into(), r#"["Zebranie z rodzicami","2026-12-28","17:00","Oceny"]"#.into()),
+        ]);
+        calls();
+        std::mem::take(&mut *fx.pushed.lock().unwrap());
+
         let left: Vec<String> = app.store.devices("a@x.pl").unwrap().into_iter().map(|d| d.endpoint).collect();
         assert_eq!(left, [format!("{base}/push/phone")], "a subscription the push service dropped is forgotten");
 

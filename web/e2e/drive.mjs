@@ -164,7 +164,7 @@ check('start: what is new as links into its pages, nothing at zero, lessons left
   (await js(`document.querySelector('.news a').getAttribute('href')`)) === '#/wiadomosci', news);
 const feed = await rows('.panels .feed li');
 check('start: activity shows edits and removals, a changed grade with its value, unknown kinds left out', feed.length === 5 && /^4\+ Zmieniona ocenaMatematyka \d+ min$/.test(feed[0]) && feed[1].startsWith('Nowy wpis we frekwencjiNieobecność · Fizyka · lekcja 2 ') &&
-  feed[2].startsWith('Usunięta ocena ') && feed[3].startsWith('Zmiana w planie lekcji ') && feed[4].startsWith('Nowa wiadomość '), feed);
+  feed[2].startsWith('Usunięta ocena3 · Fizyka · Kartkówka ') && /^Zmiana w planie lekcjiMatematyka · lekcja 3 · \d+ \p{L}+ · odwołana /u.test(feed[3]) && feed[4].startsWith('Nowa wiadomość '), feed);
 check('start: unread count on the messages tab, new blog posts on "Więcej"', JSON.stringify(await text('nav.tabs a[href="#/wiadomosci"] .badge')) === '["1"]' &&
   JSON.stringify(await text('nav.tabs a[href="#/wiecej"] .badge')) === '["2"]' && (await text('nav.tabs .badge')).length === 2, await text('nav.tabs .badge'));
 const firstH2 = (await text('main section h2'))[0];
